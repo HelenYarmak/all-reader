@@ -1,0 +1,32 @@
+{
+  "en": {
+    "library": "Library",
+    "vocabulary": "Vocabulary",
+    "settings": "Settings",
+    "inbox": "Inbox",
+    "later": "Later",
+    "archive": "Archive",
+    "inboxTitle": "Your inbox is empty",
+    "inboxText": "New articles will appear here, ready to read offline.",
+    "laterTitle": "Nothing saved for later",
+    "laterText": "Articles you set aside for another day will appear here.",
+    "archiveTitle": "Your archive is empty",
+    "archiveText": "Keep finished articles here to revisit them anytime.",
+    "wordsTitle": "No saved words yet",
+    "wordsText": "Words you look up while reading will appear here with their sentences.",
+    "appearance": "Appearance",
+    "dark": "Dark",
+    "light": "Light",
+    "about": "About",
+    "version": "Version",
+    "license": "License",
+    "storage": "Storage",
+    "storageValue": "On this device",
+    "loading": "Opening your library…",
+    "openError": "Couldn’t open your library",
+    "openHelp": "Check your device’s free space and make sure you have the latest version of the app.",
+    "retry": "Try again",
+    "saveError": "Couldn’t save your theme",
+    "saveHelp": "Check the free space on your device and try again."
+  }
+}

@@ -1,0 +1,10 @@
+android
+ios
+coverage
+.expo
+.native-tools
+dist
+package-lock.json
+expo-env.d.ts
+LICENSE
+.signing

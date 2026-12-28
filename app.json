@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "All Reader",
+    "slug": "all-reader",
+    "scheme": "allreader",
+    "version": "0.1.0",
+    "platforms": ["ios", "android"],
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "backgroundColor": "#101c20",
+    "updates": {
+      "enabled": false
+    },
+    "ios": {
+      "bundleIdentifier": "org.adhdstudio.allreader",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "org.adhdstudio.allreader",
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.VIBRATE"
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/foreground.png",
+        "backgroundColor": "#102728"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#101c20",
+          "image": "./assets/foreground.png",
+          "imageWidth": 160
+        }
+      ],
+      "./plugins/unsigned-release.cjs",
+      "./plugins/local-data.cjs"
+    ]
+  }
+}

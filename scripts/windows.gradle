@@ -1,0 +1,14 @@
+// Invoked only by the Windows APK build. Leave enough space for CMake's
+// shortened names (including the hash and basename), below Ninja's limit.
+gradle.beforeProject { project ->
+    def androidPlugins = [
+        'app': 'com.android.application',
+        'react-native-reanimated': 'com.android.library'
+    ]
+    def plugin = androidPlugins[project.name]
+    if (plugin) {
+        project.pluginManager.withPlugin(plugin) {
+            project.android.defaultConfig.externalNativeBuild.cmake.arguments('-DCMAKE_OBJECT_PATH_MAX=250')
+        }
+    }
+}
