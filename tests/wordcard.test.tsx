@@ -1,5 +1,5 @@
-import { Alert } from 'react-native';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Alert, StyleSheet } from 'react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { setStringAsync } from 'expo-clipboard';
 import { translateTap } from '@/core/ai/translate';
 import { errorText } from '@/core/ai/messages';
@@ -160,4 +160,47 @@ test('closing a loading card saves the eventual translation without reopening th
   });
   expect(screen.queryByText('étoiles brillantes')).toBeNull();
   expect((await listWords(fixture.db))[0]?.translation).toBe('étoiles brillantes');
+});
+
+test('alternating the toolbar and hint overlays keeps the reader and its viewport stable', async () => {
+  const viewport = screen.getByTestId('reader-viewport');
+  const layout = StyleSheet.flatten(viewport.props.style);
+  expect(layout).toMatchObject({ flex: 1 });
+  const web = within(viewport).getByTestId('reader');
+  const source = web.props.source;
+  mockInject.mockClear();
+
+  for (const show of [false, true, false, true]) {
+    await message({ kind: 'bar', show, progress: show ? 0.3 : 0.5 });
+    const current = screen.getByTestId('reader-viewport');
+    expect(current).toBe(viewport);
+    expect(StyleSheet.flatten(current.props.style)).toEqual(layout);
+    const view = within(current);
+    const reader = view.getByTestId('reader');
+    expect(reader).toBe(web);
+    expect(reader.props.source).toBe(source);
+    if (show) {
+      const toolbar = view.getByTestId('reader-toolbar');
+      const hint = view.getByTestId('reader-hint');
+      expect(StyleSheet.flatten(toolbar.props.style)).toMatchObject({
+        position: 'absolute',
+        top: expect.any(Number),
+      });
+      const hintStyle = StyleSheet.flatten(hint.props.style);
+      expect(hintStyle).toMatchObject({ position: 'absolute', bottom: expect.any(Number) });
+      expect(hint.props.pointerEvents ?? hintStyle.pointerEvents).toBe('none');
+    } else {
+      expect(screen.queryByTestId('reader-toolbar')).toBeNull();
+      expect(screen.queryByTestId('reader-hint')).toBeNull();
+    }
+  }
+  expect(mockInject).not.toHaveBeenCalled();
+});
+
+test('toolbar visibility messages never overwrite a saved reading offset', async () => {
+  await message({ kind: 'bar', show: false, progress: 0.6 });
+  await message({ kind: 'position', offset: 421, progress: 0.625 });
+  await message({ kind: 'bar', show: true, progress: 0.5 });
+  const { article } = await readArticle(fixture.db, 'a');
+  expect(article).toMatchObject({ reading_offset: 421, progress: 0.625 });
 });

@@ -251,8 +251,10 @@ function startReader(data) {
       if (pendingFocus != null && selection?.rangeCount === 1) {
         const range = selection.getRangeAt(0);
         const rect = range.getBoundingClientRect?.();
-        if (rect && root.contains(range.commonAncestorContainer) && rect.bottom > innerHeight - 35)
-          window.scrollBy(0, rect.bottom - innerHeight / 2);
+        if (rect && root.contains(range.commonAncestorContainer)) {
+          if (rect.bottom > innerHeight - 35) window.scrollBy(0, rect.bottom - innerHeight / 2);
+          else if (rect.top < 60) window.scrollBy(0, rect.top - innerHeight / 2);
+        }
       }
       return;
     }
@@ -286,6 +288,7 @@ function startReader(data) {
       marks.set(key, { start, surface });
       draw(overlaps ? null : { start, end });
     }
+    resetScrollTracking();
     post({ kind: 'tap', ...tap, link });
   }
   window.readerStyle = (style, colors) => {
@@ -307,25 +310,47 @@ function startReader(data) {
     pendingFocus = start;
     flushPaint();
   };
-  let lastY = 0;
-  const progress = () =>
-    Math.min(1, Math.max(0, scrollY / Math.max(1, page.scrollHeight - innerHeight)));
-  function save() {
-    const offset = Math.max(0, Math.round(scrollY));
-    post({ kind: 'position', offset, progress: progress() });
-  }
+  // Track actual travel since the most recent turn. A few pixels of finger
+  // jitter or a rubber-band bounce must not reverse the toolbar state.
+  let controlsVisible = true;
+  let turningPoint = 0;
+  let lastReported = 0;
   let timer;
+  function position() {
+    const limit = Math.max(0, page.scrollHeight - innerHeight);
+    const y = Math.max(0, Math.min(scrollY, limit));
+    return { y, progress: limit ? y / limit : 0 };
+  }
+  function resetScrollTracking() {
+    controlsVisible = true;
+    turningPoint = lastReported = position().y;
+  }
+  function save() {
+    const { y, progress } = position();
+    post({ kind: 'position', offset: Math.round(y), progress });
+  }
   function scrolled() {
     clearTimeout(timer);
     timer = setTimeout(save, 180);
-    if (Math.abs(scrollY - lastY) > 32 || scrollY < 10) {
-      post({ kind: 'bar', show: scrollY < lastY || scrollY < 10, progress: progress() });
-      lastY = scrollY;
+    const { y, progress } = position();
+    const previous = controlsVisible;
+    if (controlsVisible) {
+      turningPoint = Math.min(turningPoint, y);
+      if (y - turningPoint >= 64) controlsVisible = false;
+    } else {
+      turningPoint = Math.max(turningPoint, y);
+      if (y <= 8 || turningPoint - y >= 32) controlsVisible = true;
+    }
+    if (previous !== controlsVisible) turningPoint = y;
+    if (previous !== controlsVisible || Math.abs(y - lastReported) >= 32) {
+      lastReported = y;
+      post({ kind: 'bar', show: controlsVisible, progress });
     }
   }
   const restore = () => {
     if (data.jump != null) focusWord(data.jump, true);
     else if (data.offset > 0) window.scrollTo(0, data.offset);
+    resetScrollTracking();
   };
   let interacted = false;
   window.readerImage = (id, source) => {
@@ -387,6 +412,7 @@ function startReader(data) {
   };
   window.clearReaderSelection = () => {
     cancelHold();
+    resetScrollTracking();
     touching = false;
     lastSelection = null;
     heldKey = null;
@@ -510,7 +536,6 @@ function startReader(data) {
   window.addEventListener('pagehide', release);
   requestAnimationFrame(() => {
     restore();
-    lastY = scrollY;
     window.addEventListener('scroll', scrolled, { passive: true });
     post({ kind: 'ready', length: text.length });
   });

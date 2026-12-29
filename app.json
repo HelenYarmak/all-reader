@@ -3,7 +3,7 @@
     "name": "All Reader",
     "slug": "all-reader",
     "scheme": "allreader",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "platforms": ["ios", "android"],
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -14,7 +14,7 @@
     "ios": {
       "bundleIdentifier": "org.adhdstudio.allreader",
       "supportsTablet": true,
-      "buildNumber": "5",
+      "buildNumber": "6",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Connect to the translation server you choose on your local network.",
         "NSAppTransportSecurity": {
@@ -43,7 +43,7 @@
         "foregroundImage": "./assets/foreground.png",
         "backgroundColor": "#102728"
       },
-      "versionCode": 5
+      "versionCode": 6
     },
     "plugins": [
       "expo-router",

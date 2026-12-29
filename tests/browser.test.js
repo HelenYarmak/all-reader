@@ -228,6 +228,111 @@ test('movement, a second finger, scrolling and interruptions cancel the pending 
   expect(pre.querySelector('mark')).toBeNull();
 });
 
+// Simulate the scroll offsets and viewport bounds supplied by the native WebView.
+function scrollReader() {
+  const w = rendered({
+    html: '<p>First line. Last line.</p>',
+    plainText: 'First line. Last line.',
+  });
+  jest.useFakeTimers();
+  w.setTimeout = setTimeout;
+  w.clearTimeout = clearTimeout;
+  w.innerHeight = 640;
+  Object.defineProperty(w.document.documentElement, 'scrollHeight', { value: 1640 });
+  w.scrollTo = jest.fn();
+  w.scrollBy = jest.fn();
+  const events = (kind) =>
+    w.ReactNativeWebView.postMessage.mock.calls
+      .map(([json]) => JSON.parse(json))
+      .filter((event) => event.kind === kind);
+  const scroll = (...offsets) => {
+    for (const offset of offsets) {
+      w.scrollY = offset;
+      w.dispatchEvent(new w.Event('scroll'));
+      jest.advanceTimersByTime(10);
+    }
+  };
+  return { w, scroll, events };
+}
+
+test('small reversals during a drag do not flicker the controls or move the document', () => {
+  const { w, scroll, events } = scrollReader();
+  const bars = () => events('bar').map((event) => event.show);
+  scroll(20, 33, 56, 52, 61);
+  expect(bars()).toEqual([true]);
+  scroll(67, 100, 126, 112, 129, 114, 142, 113, 148, 132);
+  expect(
+    bars()
+      .slice(1)
+      .every((show) => !show),
+  ).toBe(true);
+  expect(bars().at(-1)).toBe(false);
+  // A deliberate upward drag reveals the toolbar. Tiny reversals leave it visible.
+  scroll(116, 110, 119, 123, 136, 106, 120, 164);
+  expect(bars().at(-1)).toBe(true);
+  scroll(170);
+  expect(bars().at(-1)).toBe(false);
+  expect(w.scrollTo).not.toHaveBeenCalled();
+  expect(w.scrollBy).not.toHaveBeenCalled();
+  expect(events('position')).toHaveLength(0);
+  jest.advanceTimersByTime(200);
+  expect(events('position')).toEqual([{ kind: 'position', offset: 170, progress: 0.17 }]);
+});
+
+test('elastic scrolling at either end cannot reverse the toolbar or save an out-of-range position', () => {
+  const { scroll, events } = scrollReader();
+  scroll(990, 1000, 1110, 1000, 1070);
+  expect(events('bar').map((event) => event.show)).toEqual([false]);
+  jest.advanceTimersByTime(200);
+  expect(events('position').at(-1)).toEqual({ kind: 'position', offset: 1000, progress: 1 });
+  scroll(970, 968, 700, 25, 5, 0, -105, 0, -50);
+  expect(
+    events('bar')
+      .slice(1)
+      .every((event) => event.show),
+  ).toBe(true);
+  expect(events('bar').at(-1).show).toBe(true);
+  jest.advanceTimersByTime(200);
+  expect(events('position').at(-1)).toEqual({ kind: 'position', offset: 0, progress: 0 });
+});
+
+test('a restored position and late image load do not simulate a scroll gesture', () => {
+  const doc = readerDocument(
+    {
+      article: {
+        html: '<img data-image="0"><p>Text</p>',
+        plain_text: 'Text',
+        title: 'Reading',
+        reading_offset: 575,
+        language: 'en',
+      },
+      marks: [],
+      typography: defaultTypography,
+    },
+    palettes.dark,
+  );
+  const w = browser(doc);
+  Object.defineProperty(w.document.documentElement, 'scrollHeight', { value: 2000 });
+  w.scrollTo = jest.fn((_x, y) => {
+    w.scrollY = y;
+  });
+  w.eval(w.document.querySelector('script').textContent);
+  w.dispatchEvent(new w.Event('scroll'));
+  w.readerImage(0, 'data:image/png;base64,AAAA');
+  const img = w.document.querySelector('img');
+  img.dispatchEvent(new w.Event('load'));
+  w.dispatchEvent(new w.Event('scroll'));
+  expect(w.scrollTo).toHaveBeenLastCalledWith(0, 575);
+  expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(1);
+  const touch = finger(w, w.document.querySelector('p').firstChild, 1);
+  touch('start');
+  w.scrollY = 650;
+  w.dispatchEvent(new w.Event('scroll'));
+  touch('end');
+  img.dispatchEvent(new w.Event('load'));
+  expect(w.scrollY).toBe(650);
+  expect(JSON.parse(message(w))).toMatchObject({ kind: 'bar', show: false });
+});
 test('a layout shift during a hold never substitutes a different word under the finger', () => {
   const w = rendered({ html: '<p>New word.</p>', plainText: 'New word.' });
   const node = w.document.querySelector('article p').firstChild;

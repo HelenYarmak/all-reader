@@ -2,7 +2,7 @@
 
 All Reader saves articles on your Android phone or iPhone for offline reading. Touch and hold a word to underline it, translate it in context and keep the sentence in Vocabulary. No All Reader account is required.
 
-**Stage 3 preview, version 0.3.1.** [Set up translations](#set-up-translations) with OpenAI, Anthropic or a compatible server. Reading and previously saved translations work offline without a key. Upgrading keeps your old underlines and sentences and removes the demo answers. Hold an old mark to translate it.
+**Stage 3 preview, version 0.3.2.** [Set up translations](#set-up-translations) with OpenAI, Anthropic or a compatible server. Reading and previously saved translations work offline without a key. Upgrading keeps your old underlines and sentences and removes the demo answers. Hold an old mark to translate it.
 
 ## Save your first article
 

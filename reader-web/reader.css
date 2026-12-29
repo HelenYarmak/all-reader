@@ -10,7 +10,8 @@ body {
 main {
   max-width: 38rem;
   margin: auto;
-  padding: 30px 6% 20vh;
+  /* Leave room for the overlaid controls at both ends, even when hidden. */
+  padding: 74px 6% max(20vh, 80px);
 }
 main > header {
   -webkit-user-select: none;

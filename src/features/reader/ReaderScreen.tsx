@@ -196,88 +196,108 @@ function ArticleView({
           }}
         />
       </View>
-      {(show || panel) && (
-        <View style={[styles.row, { paddingHorizontal: 6 }]}>
-          <Action label={t.close} onPress={close} />
-          <Text numberOfLines={1} style={{ flex: 1, color: colors.muted, textAlign: 'center' }}>
-            {domain(url)}
-          </Text>
-          <Action
-            label={t.fontLabel}
-            hint={t.font}
-            selected={panel === 'font'}
-            onPress={() => toggle('font')}
-          />
-          <Action
-            label="•••"
-            hint={t.more}
-            selected={panel === 'more'}
-            onPress={() => toggle('more')}
-          />
-        </View>
-      )}
-      {!!warning && <Text style={message}>{warning}</Text>}
-      <WebView<object>
-        {...isolatedWeb}
-        testID="reader"
-        style={{ backgroundColor: colors.background }}
-        source={source}
-        ref={web}
-        menuItems={selectionMenu}
-        onCustomMenuSelection={async ({ nativeEvent }) => {
-          const { selectedText, key } = nativeEvent;
-          if (typeof selectedText !== 'string') return;
-          if (key === 'copy' && selectedText) {
-            if (!(await setStringAsync(selectedText).catch(() => false))) Alert.alert(t.copyFailed);
-          } else if (key === 'translate') {
-            if (selectedText.trim().length > 160) return Alert.alert(t.selectionHelp);
-            web.current?.injectJavaScript(
-              'window.translateSelection(' + literal(selectedText) + ');true;',
-            );
-          }
-        }}
-        onError={failed}
-        onRenderProcessGone={failed}
-        onContentProcessDidTerminate={failed}
-        onMessage={({ nativeEvent }) => {
-          const event = readerMessage(nativeEvent.data, article);
-          if (!event) return;
-          if (event.kind === 'ready') {
-            if (!ready)
-              db.runAsync('UPDATE articles SET last_read_at=? WHERE id=?', Date.now(), id).catch(
-                () => setWarning(t.positionError),
+      {/* Keep the WebView's origin and height fixed as the controls change. */}
+      <View testID="reader-viewport" style={styles.viewport}>
+        <WebView<object>
+          {...isolatedWeb}
+          testID="reader"
+          style={{ backgroundColor: colors.background }}
+          source={source}
+          ref={web}
+          menuItems={selectionMenu}
+          onCustomMenuSelection={async ({ nativeEvent }) => {
+            const { selectedText, key } = nativeEvent;
+            if (typeof selectedText !== 'string') return;
+            if (key === 'copy' && selectedText) {
+              if (!(await setStringAsync(selectedText).catch(() => false)))
+                Alert.alert(t.copyFailed);
+            } else if (key === 'translate') {
+              if (selectedText.trim().length > 160) return Alert.alert(t.selectionHelp);
+              web.current?.injectJavaScript(
+                'window.translateSelection(' + literal(selectedText) + ');true;',
               );
-            setReady(true);
-            return;
-          }
-          if (event.kind === 'invalidSelection') {
-            Alert.alert(t.selectionHelp);
-            return;
-          }
-          if (event.kind === 'tap') {
-            lookup(event);
-            return;
-          }
-          setProgress(event.progress);
-          if (event.kind === 'bar') {
-            setShow(event.show);
-            return;
-          }
-          savePosition(db, id, event.offset, event.progress).catch(() =>
-            setWarning(t.positionError),
-          );
-        }}
-      />
-      {!ready && (
-        <View
-          style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: colors.background }]}
-        >
-          <ActivityIndicator color={colors.accent} />
-        </View>
-      )}
-      {!panel && show && !item.marks.length && (
-        <Text style={[message, { textAlign: 'center', padding: 10 }]}>{t.hint}</Text>
-      )}
+            }
+          }}
+          onError={failed}
+          onRenderProcessGone={failed}
+          onContentProcessDidTerminate={failed}
+          onMessage={({ nativeEvent }) => {
+            const event = readerMessage(nativeEvent.data, article);
+            if (!event) return;
+            if (event.kind === 'ready') {
+              if (!ready)
+                db.runAsync('UPDATE articles SET last_read_at=? WHERE id=?', Date.now(), id).catch(
+                  () => setWarning(t.positionError),
+                );
+              setReady(true);
+              return;
+            }
+            if (event.kind === 'invalidSelection') {
+              Alert.alert(t.selectionHelp);
+              return;
+            }
+            if (event.kind === 'tap') {
+              lookup(event);
+              return;
+            }
+            setProgress(event.progress);
+            if (event.kind === 'bar') {
+              setShow(event.show);
+              return;
+            }
+            savePosition(db, id, event.offset, event.progress).catch(() =>
+              setWarning(t.positionError),
+            );
+          }}
+        />
+        {!ready && (
+          <View
+            style={[StyleSheet.absoluteFill, styles.center, { backgroundColor: colors.background }]}
+          >
+            <ActivityIndicator color={colors.accent} />
+          </View>
+        )}
+        {(show || panel || !!warning) && (
+          <View
+            testID="reader-toolbar"
+            style={[styles.toolbar, { backgroundColor: colors.background }]}
+          >
+            {(show || panel) && (
+              <View style={styles.row}>
+                <Action label={t.close} onPress={close} />
+                <Text
+                  numberOfLines={1}
+                  style={{ flex: 1, color: colors.muted, textAlign: 'center' }}
+                >
+                  {domain(url)}
+                </Text>
+                <Action
+                  label={t.fontLabel}
+                  hint={t.font}
+                  selected={panel === 'font'}
+                  onPress={() => toggle('font')}
+                />
+                <Action
+                  label="•••"
+                  hint={t.more}
+                  selected={panel === 'more'}
+                  onPress={() => toggle('more')}
+                />
+              </View>
+            )}
+            {!!warning && <Text style={message}>{warning}</Text>}
+          </View>
+        )}
+        {!panel && show && !item.marks.length && (
+          <View
+            pointerEvents="none"
+            testID="reader-hint"
+            style={[styles.hint, { backgroundColor: colors.background }]}
+          >
+            <Text style={[message, { textAlign: 'center' }]}>{t.hint}</Text>
+          </View>
+        )}
+      </View>
       {word && (
         <WordCard
           key={word.request}
@@ -336,6 +356,9 @@ function ArticleView({
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   row: { flexDirection: 'row', alignItems: 'center' },
+  viewport: { flex: 1 },
+  toolbar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 6 },
+  hint: { position: 'absolute', bottom: 0, left: 0, right: 0, padding: 10 },
   sheet: {
     maxHeight: '46%',
     flexGrow: 0,
