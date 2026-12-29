@@ -12,7 +12,7 @@ All Reader has no user account, backend, analytics, ads, push service or remote 
 
 ## Translation requests
 
-- A new lookup or **Try again** can send the selected word or phrase, its surrounding sentence and language settings to your provider. The app limits the context, omits the article URL and title fields and blocks sending an entire clipping. **Test** sends a fixed example. Reopening a saved answer makes no request.
+- A long press on a new word, selecting **Translate** for a phrase, switching to a new language or choosing **Try again** can send the selected word or phrase, its surrounding sentence and language settings to your provider. The app limits the context, omits the article URL and title fields and blocks sending an entire clipping. **Test** sends a fixed example. Quick taps, reopening a saved answer and switching back to a saved language make no translation requests.
 - The provider or custom server receives your network address, chosen model, request content and any key you supply. Its own retention and billing policies apply. Avoid translating sensitive passages if you cannot share them with that provider.
 - The app uses HTTPS for OpenAI and Anthropic. A custom address determines who receives the request. Over HTTP, others on the network can read or alter requests. The app warns about HTTP and asks for confirmation for addresses it identifies as outside a local network. Address checks cannot verify who operates a server.
 - **Copy** on the word card places the translation on your system clipboard. Personal notes and manual corrections stay local.

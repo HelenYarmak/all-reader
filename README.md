@@ -1,28 +1,29 @@
 # All Reader
 
-All Reader saves articles on your Android phone or iPhone for offline reading. Tap a word to underline it, translate it in context and keep the sentence in Vocabulary. No All Reader account is required.
+All Reader saves articles on your Android phone or iPhone for offline reading. Touch and hold a word to underline it, translate it in context and keep the sentence in Vocabulary. No All Reader account is required.
 
-**Stage 3 preview, version 0.3.0.** [Set up translations](#set-up-translations) with OpenAI, Anthropic or a compatible server. Reading and previously saved translations work offline without a key. Upgrading keeps your old underlines and sentences and removes the demo answers. Tap an old mark to translate it.
+**Stage 3 preview, version 0.3.1.** [Set up translations](#set-up-translations) with OpenAI, Anthropic or a compatible server. Reading and previously saved translations work offline without a key. Upgrading keeps your old underlines and sentences and removes the demo answers. Hold an old mark to translate it.
 
 ## Save your first article
 
 1. Open a public article in your browser. Tap **Share**, expand the list of apps if necessary and choose **All Reader**. The app starts importing the link and opens the saved copy. Sharing the same cleaned URL reopens the existing article.
 2. You can also tap **+ Add article** in Library. Paste a URL under **Link**, or choose **Text** to save copied paragraphs without going online. Tap **Save and read**.
 3. If an article needs consent or a sign-in, finish that step on the displayed page and tap **Save**. Use **Paste text** when extraction fails. Some sites restrict embedded browsers. The app cannot unlock restricted articles.
-4. Tap a word to underline it and save the sentence. Tap **Open link** on a linked word to leave the reader. Choose **Aa** for text and theme controls. The **•••** menu lets you open the original, download it again or delete your copy. Deletion keeps your words.
+4. Touch and hold a word for about half a second to underline it and save the sentence. A quick tap leaves the article unchanged. Tap **Open link** on a linked word to leave the reader. Choose **Aa** for text and theme controls. The **•••** menu lets you open the original, download it again or delete your copy. Deletion keeps your words.
 5. Close the reader, turn on airplane mode and reopen the article from Inbox. Text and successfully saved images are local. Failed or oversized images may be absent. Use **Download again** when online to retry.
 
 [Receiving shares with Expo](https://docs.expo.dev/versions/v58.0.0/sdk/sharing/) is experimental. The iPhone share extension depends on app groups, which a self-signing tool may remove. If it is missing, copy the URL into **+ Add article**. On Android, install the new APK for the share target to appear. The first preview lacked this feature.
 
 ## Set up translations
 
-1. Open **Settings → AI translations**. In **Translate into**, enter a language name or code. Select **OpenAI**, **Anthropic** or **Custom**.
+1. Open **Settings → AI translations**. Open **Translate into** and search for a language. You can also enter a custom name or language code. Select **OpenAI**, **Anthropic** or **Custom**.
 2. For OpenAI or Anthropic, use **Create an API key** to open the [OpenAI dashboard](https://platform.openai.com/api-keys) or [Claude Console](https://platform.claude.com/keys/api-keys). Sign in, check API billing, create a key and copy it. Back in the app, tap **Paste** next to **API key**.
 3. Keep the suggested model or enter another model ID with structured output support. **Test** sends a short example and may incur a charge. Tap **Save settings** to apply your choices. Testing alone leaves your settings unchanged.
-4. Open an article. Tap a word. For a phrase, long-press the text, select up to 160 characters in one paragraph and choose **Translate**. The card shows the translation, base form and a short explanation. A new lookup shares the selection and surrounding sentence with your provider. See [Privacy](PRIVACY.md#translation-requests).
-5. Tap the underline to reopen the saved answer without a request. **Edit** lets you correct this translation or add a personal note. **Copy** copies the translation. Choose **New**, **Learning** or **Known** to set the word’s status across passages. **Remove** deletes just this occurrence and its underline.
+4. Open an article. Touch and hold a word until its card opens. For a phrase, long-press the text, select up to 160 characters in one paragraph and choose **Translate**. The card shows the translation, base form and a short explanation. A new lookup shares the selection and surrounding sentence with your provider. See [Privacy](PRIVACY.md#translation-requests).
+5. Tap the language next to **Translate to** at the bottom of the card. Search for a language such as Ukrainian and select it. This translates the open word or phrase and sets the default for new lookups. Switching back to a saved language works offline and restores any edits you made in that language.
+6. Hold an underline to reopen the last saved answer without a request. **Edit** lets you correct this translation or add a personal note. **Copy** copies the translation. Choose **New**, **Learning** or **Known** to set the word’s status across passages. **Remove** deletes just this occurrence and its underline.
 
-If translation fails, the underline and sentence stay saved. Check the message, fix the settings or connection, then tap **Try again**. You can also use **Edit** to enter a translation yourself. Changing the language or model leaves existing answers intact.
+If translation fails, the underline and sentence stay saved. Check the message, fix the settings or connection, then tap **Try again**. You can also use **Edit** to enter a translation yourself. If a language switch fails, the previous answer remains available. Changing the default language or model in Settings leaves saved answers intact.
 
 ### Use a local server
 

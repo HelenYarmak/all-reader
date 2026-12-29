@@ -112,6 +112,30 @@ const migrations = [
     target_language TEXT NOT NULL
   );
   `,
+  `
+  -- The reader can choose a language before a provider has been set up.
+  CREATE TABLE translation_settings_v4 (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    provider TEXT REFERENCES translation_profiles(provider),
+    target_language TEXT NOT NULL
+  );
+  INSERT INTO translation_settings_v4 SELECT id,provider,target_language FROM translation_settings;
+  DROP TABLE translation_settings;
+  ALTER TABLE translation_settings_v4 RENAME TO translation_settings;
+
+  -- Keep the current answer on the occurrence for Vocabulary. Preserve other
+  -- answers (including manual corrections) locally for offline switching.
+  CREATE TABLE occurrence_translations (
+    occurrence_id TEXT NOT NULL REFERENCES occurrences(id) ON DELETE CASCADE,
+    target_language TEXT NOT NULL COLLATE NOCASE,
+    translation TEXT NOT NULL,
+    note TEXT,
+    PRIMARY KEY (occurrence_id,target_language)
+  );
+  UPDATE occurrences SET target_language=COALESCE(
+    (SELECT target_language FROM translation_settings WHERE id=1), 'English'
+  ) WHERE translation IS NOT NULL AND target_language IS NULL;
+  `,
 ] as const;
 
 export const schemaVersion = migrations.length;

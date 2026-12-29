@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import * as Clipboard from 'expo-clipboard';
 import type { SQLiteDatabase } from 'expo-sqlite';
+import { t } from '@/i18n';
 import { writeTransaction } from '@/core/db/articles';
 import { defaults, TranslationError, type ProviderId, type ProviderConfig } from './providers';
 
@@ -36,21 +37,46 @@ export function insecureAddress(raw: string): 'local' | 'public' | null {
     return 'public';
   }
 }
+function normalizeTarget(input: string) {
+  const value = input.trim();
+  if (
+    !value ||
+    value.length > 60 ||
+    /[\u0000-\u001f]/.test(value) ||
+    /sk-(?:ant-|proj-)?[\w-]{12,}/i.test(value)
+  )
+    throw new TranslationError('config');
+  return value;
+}
+export async function preferredTarget(db: SQLiteDatabase) {
+  const saved = await db.getFirstAsync<{ target_language: string }>(
+    'SELECT target_language FROM translation_settings WHERE id=1',
+  );
+  return saved?.target_language ?? t.defaultTarget;
+}
+export async function selectTarget(db: SQLiteDatabase, input: string) {
+  const target = normalizeTarget(input);
+  await writeTransaction(db, async () => {
+    await db.runAsync(
+      'INSERT INTO translation_settings(id,target_language) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET target_language=excluded.target_language',
+      target,
+    );
+  });
+  return target;
+}
 export function normalizeSettings(profile: Settings): Settings {
   const { provider } = profile;
   if (!['openai', 'anthropic', 'compatible'].includes(provider))
     throw new TranslationError('config');
-  const target = profile.target.trim(),
+  const target = normalizeTarget(profile.target),
     model = profile.model.trim();
   const endpoint =
     provider === 'compatible' ? baseAddress(profile.endpoint) : defaults[provider].endpoint;
   if (
     !model ||
     model.length > 150 ||
-    !target ||
-    target.length > 60 ||
-    /[\u0000-\u001f]/.test(model + target) ||
-    /sk-(?:ant-|proj-)?[\w-]{12,}/i.test([model, target, endpoint].join(' '))
+    /[\u0000-\u001f]/.test(model) ||
+    /sk-(?:ant-|proj-)?[\w-]{12,}/i.test([model, endpoint].join(' '))
   )
     throw new TranslationError('config');
   return { provider, model, endpoint, target };

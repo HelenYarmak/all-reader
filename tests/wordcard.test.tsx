@@ -153,6 +153,7 @@ test('closing a loading card saves the eventual translation without reopening th
   await message(tap);
   expect(screen.getByText(t.translating)).toBeTruthy();
   await fireEvent.press(screen.getByLabelText(t.closeWord));
+  expect(mockInject).toHaveBeenCalledWith('window.clearReaderSelection();true;');
   await act(async () => {
     release();
     await translate.mock.results[0]?.value;

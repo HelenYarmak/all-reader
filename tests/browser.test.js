@@ -13,7 +13,10 @@ jest.mock('expo-crypto', () => ({
 }));
 const link = 'https://stories.example.org/news/story';
 const windows = [];
-afterEach(() => windows.splice(0).forEach((w) => w.close()));
+afterEach(() => {
+  windows.splice(0).forEach((w) => w.close());
+  jest.useRealTimers();
+});
 function browser(html, url = 'about:blank') {
   const { window } = new JSDOM(html, { url, runScripts: 'outside-only' });
   windows.push(window);
@@ -119,30 +122,217 @@ test('reader restores a specific repeated word and an occurrence spanning inline
   w.readerImage(0, 'data:image/png;base64,AAAA');
   expect(root.querySelector('img').src).toMatch(/^data:/);
 });
-test('a real touch dispatch underlines the exact link text while a scroll does nothing', () => {
+// Simulate the WebView's touch list (including an empty list after release)
+// and use Jest's clock for the reader's timers in the separate JSDOM realm.
+function finger(w, node, offset) {
+  jest.useFakeTimers();
+  w.setTimeout = setTimeout;
+  w.clearTimeout = clearTimeout;
+  w.document.caretRangeFromPoint = () => ({ startContainer: node, startOffset: offset });
+  w.Range.prototype.getClientRects = () => [{ left: 0, top: 0, right: 10, bottom: 10 }];
+  const target = node.parentElement;
+  return (type, y = 3, count = 1) => {
+    const event = new w.Event('touch' + type, { bubbles: true, cancelable: true });
+    const touches = Array.from({ length: count }, (_, identifier) => ({
+      clientX: 3,
+      clientY: y,
+      identifier,
+    }));
+    event.changedTouches = [touches[count - 1]];
+    event.touches = type === 'end' || type === 'cancel' ? [] : touches;
+    target.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  };
+}
+function holdLetter(w, node, offset) {
+  const touch = finger(w, node, offset);
+  touch('start');
+  jest.advanceTimersByTime(600);
+  touch('end');
+}
+
+test('holding a link translates once while still down, then underlines it on release', () => {
   const body = extract('story');
   const w = rendered(body);
   const a = w.document.querySelector('article a');
-  w.document.caretRangeFromPoint = () => ({ startContainer: a.firstChild, startOffset: 1 });
-  w.Range.prototype.getClientRects = () => [{ left: 0, top: 0, right: 10, bottom: 10 }];
-  const touch = (type, y = 3) => {
-    const e = new w.Event('touch' + type, { bubbles: true });
-    e.touches = e.changedTouches = [{ clientX: 3, clientY: y }];
-    a.dispatchEvent(e);
-  };
+  expect(a.hasAttribute('href')).toBe(false);
+  const touch = finger(w, a.firstChild, 1);
   touch('start');
-  touch('move', 40);
-  touch('end');
+  jest.advanceTimersByTime(200);
+  touch('move', 5);
+  jest.advanceTimersByTime(249);
   expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(1);
-  touch('start');
-  touch('end');
+  jest.advanceTimersByTime(1);
   expect(JSON.parse(message(w))).toMatchObject({
     kind: 'tap',
     surface: 'clock',
     link: 'https://stories.example.org/clocks',
     start: body.plainText.indexOf('clock'),
   });
+  w.revealWord(body.plainText.indexOf('clock'));
+  expect(a.querySelector('mark')).toBeNull();
+  jest.advanceTimersByTime(1500);
+  touch('end');
+  expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(2);
   expect(a.querySelector('mark').textContent).toBe('clock');
+  expect(w.HTMLElement.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+});
+
+test('quick taps on new and previously marked words never trigger a delayed lookup', () => {
+  const w = rendered({ html: '<p>New word.</p>', plainText: 'New word.' }, [
+    { start_offset: 4, surface: 'word' },
+  ]);
+  const root = w.document.querySelector('article p');
+  for (const node of [root.firstChild, root.querySelector('mark').firstChild]) {
+    const touch = finger(w, node, 1);
+    for (const duration of [80, 140, 449]) {
+      touch('start');
+      jest.advanceTimersByTime(duration);
+      touch('end');
+      node.parentElement.click();
+    }
+    jest.advanceTimersByTime(1000);
+  }
+  expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(1);
+  expect(root.querySelectorAll('mark')).toHaveLength(1);
+  holdLetter(w, root.querySelector('mark').firstChild, 1);
+  expect(JSON.parse(message(w))).toMatchObject({ kind: 'tap', surface: 'word' });
+  expect(root.querySelectorAll('mark')).toHaveLength(1);
+});
+
+test('movement, a second finger, scrolling and interruptions cancel the pending hold', () => {
+  const w = rendered({ html: '<pre>A word.</pre>', plainText: 'A word.' });
+  const pre = w.document.querySelector('article pre');
+  const touch = finger(w, pre.firstChild, 3);
+  for (const interrupt of [
+    () => touch('move', 24),
+    () => touch('start', 3, 2),
+    () => touch('cancel'),
+    () => pre.dispatchEvent(new w.Event('scroll')),
+    () => w.dispatchEvent(new w.Event('scroll')),
+    () => w.document.dispatchEvent(new w.Event('visibilitychange')),
+    () => w.dispatchEvent(new w.Event('blur')),
+    () => w.dispatchEvent(new w.Event('pagehide')),
+    () => {
+      w.scrollY += 5;
+    },
+  ]) {
+    touch('start');
+    jest.advanceTimersByTime(300);
+    interrupt();
+    jest.advanceTimersByTime(700);
+    touch('end');
+  }
+  const events = w.ReactNativeWebView.postMessage.mock.calls.map(([json]) => JSON.parse(json).kind);
+  expect(events).not.toContain('tap');
+  expect(pre.querySelector('mark')).toBeNull();
+});
+
+test('a layout shift during a hold never substitutes a different word under the finger', () => {
+  const w = rendered({ html: '<p>New word.</p>', plainText: 'New word.' });
+  const node = w.document.querySelector('article p').firstChild;
+  const touch = finger(w, node, 1);
+  touch('start');
+  jest.advanceTimersByTime(300);
+  w.document.caretRangeFromPoint = () => ({ startContainer: node, startOffset: 5 });
+  jest.advanceTimersByTime(250);
+  touch('end');
+  expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(1);
+  expect(w.document.querySelector('mark')).toBeNull();
+});
+
+test('holding punctuation and spaces does not pick the adjacent word', () => {
+  const w = rendered({ html: '<p>Hi, you!</p>', plainText: 'Hi, you!' });
+  const node = w.document.querySelector('article p').firstChild;
+  for (const offset of [2, 3, 7]) holdLetter(w, node, offset);
+  expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(1);
+});
+
+test('native word selection and Copy remain intact during a hold, with no duplicate menu lookup', () => {
+  const w = rendered({ html: '<p>New word.</p>', plainText: 'New word.' });
+  const p = w.document.querySelector('article p');
+  const node = p.firstChild;
+  const touch = finger(w, node, 5);
+  touch('start');
+  jest.advanceTimersByTime(400);
+  select(w, node, 4, node, 8);
+  jest.advanceTimersByTime(200);
+  touch('end');
+  expect(w.getSelection().toString()).toBe('word');
+  expect(p.firstChild).toBe(node);
+  expect(JSON.parse(message(w))).toMatchObject({ kind: 'tap', surface: 'word' });
+  w.translateSelection('word');
+  expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(2);
+  expect(p.querySelector('mark').textContent).toBe('word');
+});
+
+test('closing the word card clears selection, finishes the underline and enables a fresh hold', () => {
+  const w = rendered({ html: '<p>New word.</p>', plainText: 'New word.' });
+  const p = w.document.querySelector('article p');
+  const node = p.firstChild;
+  const touch = finger(w, node, 1);
+  touch('start');
+  jest.advanceTimersByTime(500);
+  select(w, node, 0, node, 3);
+  touch('end');
+  expect(w.getSelection().toString()).toBe('New');
+  expect(JSON.parse(message(w))).toMatchObject({ kind: 'tap', surface: 'New' });
+  w.scrollBy = jest.fn();
+  w.Range.prototype.getBoundingClientRect = () => ({ bottom: w.innerHeight + 20 });
+  w.revealWord(0);
+  expect(w.scrollBy).toHaveBeenCalledWith(0, w.innerHeight / 2 + 20);
+  expect(w.getSelection().toString()).toBe('New');
+  w.clearReaderSelection();
+  expect(w.getSelection().isCollapsed).toBe(true);
+  expect(p.querySelector('mark').textContent).toBe('New');
+  expect(w.HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
+  holdLetter(w, p.lastChild, 2);
+  expect(JSON.parse(message(w))).toMatchObject({ kind: 'tap', surface: 'word' });
+  expect(p.querySelectorAll('mark')).toHaveLength(2);
+  const again = finger(w, p.querySelector('mark').firstChild, 1);
+  again('start');
+  jest.advanceTimersByTime(200);
+  w.clearReaderSelection();
+  jest.advanceTimersByTime(600);
+  again('end');
+  expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(3);
+});
+
+test('a held word can expand into a phrase before Android clears the selection and sends Translate', () => {
+  const w = rendered({ html: '<p>The red <i>kite</i> flew.</p>', plainText: 'The red kite flew.' });
+  const p = w.document.querySelector('article p');
+  const node = p.firstChild;
+  const touch = finger(w, node, 5);
+  touch('start');
+  jest.advanceTimersByTime(500);
+  expect(JSON.parse(message(w))).toMatchObject({ kind: 'tap', surface: 'red' });
+  select(w, node, 4, node, 7);
+  touch('end');
+  select(w, node, 4, p.querySelector('i').firstChild, 4);
+  expect(w.getSelection().toString()).toBe('red kite');
+  w.getSelection().removeAllRanges();
+  w.document.dispatchEvent(new w.Event('selectionchange'));
+  expect(p.querySelector('mark').textContent).toBe('red');
+  w.translateSelection('red kite');
+  expect(JSON.parse(message(w))).toMatchObject({ kind: 'tap', start: 4, surface: 'red kite' });
+  expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(3);
+  expect(p.textContent).toBe('The red kite flew.');
+});
+
+test('expanding a selection before the timer fires leaves translation to the menu', () => {
+  const w = rendered({ html: '<p>The red kite.</p>', plainText: 'The red kite.' });
+  const node = w.document.querySelector('article p').firstChild;
+  const touch = finger(w, node, 5);
+  touch('start');
+  jest.advanceTimersByTime(350);
+  select(w, node, 4, node, 12);
+  jest.advanceTimersByTime(500);
+  touch('end');
+  holdLetter(w, node, 5);
+  expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(1);
+  expect(w.getSelection().toString()).toBe('red kite');
+  w.translateSelection('red kite');
+  expect(JSON.parse(message(w))).toMatchObject({ kind: 'tap', surface: 'red kite' });
 });
 
 test('a 10,000 word document restores one mark without wrapping every word', () => {
@@ -172,16 +362,6 @@ function select(w, startNode, start, endNode, end) {
   w.getSelection().addRange(range);
   w.document.dispatchEvent(new w.Event('selectionchange'));
 }
-function tapLetter(w, node, offset) {
-  w.document.caretRangeFromPoint = () => ({ startContainer: node, startOffset: offset });
-  w.Range.prototype.getClientRects = () => [{ left: 0, top: 0, right: 10, bottom: 10 }];
-  const target = node.parentElement;
-  for (const type of ['touchstart', 'touchend']) {
-    const event = new w.Event(type, { bubbles: true });
-    event.touches = event.changedTouches = [{ clientX: 3, clientY: 3 }];
-    target.dispatchEvent(event);
-  }
-}
 
 test('the native Translate action targets just the selected repeat across inline nodes, even after dismissal', () => {
   const plainText = '🦦 A red kite. A red kite floats away! Next.';
@@ -209,7 +389,7 @@ test('the native Translate action targets just the selected repeat across inline
   expect(root.textContent).toBe(plainText);
   expect(root.querySelectorAll('mark')).toHaveLength(2);
   expect(link.querySelectorAll('mark')).toHaveLength(2);
-  tapLetter(w, bold.querySelector('mark').firstChild, 1);
+  holdLetter(w, bold.querySelector('mark').firstChild, 1);
   expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(3);
   expect(JSON.parse(message(w))).toEqual(event);
   expect(root.querySelectorAll('mark')).toHaveLength(2);
@@ -231,11 +411,11 @@ test('overlapping phrases and a word at the same offset restore and can be remov
   const underlined = () => [...root.querySelectorAll('mark')].map((el) => el.textContent).join('');
   expect(underlined()).toBe('red kite flew');
   expect(root.querySelector('mark mark')).toBeNull();
-  tapLetter(w, root.querySelector('mark').firstChild, 2);
+  holdLetter(w, root.querySelector('mark').firstChild, 2);
   expect(JSON.parse(message(w)).surface).toBe('red');
   w.removeMark(4, 'red kite');
   expect(underlined()).toBe('redkite flew');
-  tapLetter(w, root.querySelector('[data-start="8"]').firstChild, 1);
+  holdLetter(w, root.querySelector('[data-start="8"]').firstChild, 1);
   expect(JSON.parse(message(w)).surface).toBe('kite flew');
   w.removeMark(8, 'kite flew');
   expect(underlined()).toBe('red');
@@ -244,7 +424,7 @@ test('overlapping phrases and a word at the same offset restore and can be remov
   expect(underlined()).toBe('red kite');
   w.removeMark(4, 'red');
   expect(underlined()).toBe('red kite');
-  tapLetter(w, root.querySelector('mark').firstChild, 1);
+  holdLetter(w, root.querySelector('mark').firstChild, 1);
   expect(JSON.parse(message(w)).surface).toBe('red kite');
   expect(root.textContent).toBe(plainText);
 });
@@ -287,7 +467,7 @@ test('the native bridge rejects contextual text from a different occurrence or u
   expect(read({ start: 17 })).toBeNull();
 });
 
-test('selecting an entire short article or tapping the only word never posts its contents', () => {
+test('selecting an entire short article or holding the only word never posts its contents', () => {
   for (const surface of ['Solo', 'A very short phrase']) {
     const plainText = '  ' + surface + '\n';
     const w = rendered({ html: '<p>' + plainText + '</p>', plainText });
@@ -296,7 +476,7 @@ test('selecting an entire short article or tapping the only word never posts its
     w.translateSelection(surface);
     expect(JSON.parse(message(w))).toEqual({ kind: 'invalidSelection' });
     if (surface === 'Solo') {
-      tapLetter(w, node, 3);
+      holdLetter(w, node, 3);
       expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(3);
       expect(JSON.parse(message(w))).toEqual({ kind: 'invalidSelection' });
     }

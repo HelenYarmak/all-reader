@@ -140,17 +140,18 @@ function ArticleView({
   }
   const dismiss = useCallback(() => {
     ticket.current++;
+    web.current?.injectJavaScript('window.clearReaderSelection();true;');
     setPanel(null);
     setShow(true);
   }, []);
-  function lookup(tap: Tap, retry = false) {
+  function lookup(tap: Tap, retry = false, target?: string) {
     const n = ++ticket.current;
-    setPanel({ tap, request: n });
+    setPanel({ tap, request: n, target });
     setShow(true);
-    translateTap(db, article, tap, retry)
+    translateTap(db, article, tap, retry, target)
       .then(
         (entry) => {
-          if (n === ticket.current) setPanel({ tap, entry, request: n });
+          if (n === ticket.current) setPanel({ tap, entry, request: n, target });
         },
         () => {
           if (n === ticket.current) setPanel({ tap, failed: true, request: n });
@@ -283,7 +284,8 @@ function ArticleView({
           word={word}
           dismiss={dismiss}
           configure={configure}
-          retry={() => lookup(word.tap, true)}
+          retry={() => lookup(word.tap, true, word.entry?.translation ? word.target : undefined)}
+          chooseLanguage={(target) => lookup(word.tap, true, target)}
           reveal={() =>
             web.current?.injectJavaScript(
               'requestAnimationFrame(()=>window.revealWord(' + word.tap.start + '));true;',

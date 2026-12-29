@@ -5,11 +5,19 @@ import {
   finishTap,
   occurrenceAt,
   rememberTap,
+  savedAnswer,
   writeTransaction,
   type Article,
   type Occurrence,
 } from '@/core/db/articles';
-import { activeSettings, credentials, normalizeSettings, type Settings } from './settings';
+import {
+  activeSettings,
+  credentials,
+  normalizeSettings,
+  preferredTarget,
+  selectTarget,
+  type Settings,
+} from './settings';
 import {
   createProvider,
   TranslationError,
@@ -73,17 +81,37 @@ function resultFor(
   });
 }
 
-export function translateTap(db: SQLiteDatabase, article: Article, tap: Tap, retry = false) {
+export function translateTap(
+  db: SQLiteDatabase,
+  article: Article,
+  tap: Tap,
+  retry = false,
+  changeTo?: string,
+) {
   return once(lookups, db, JSON.stringify([article.id, tap.start, tap.surface]), async () => {
     const old = await occurrenceAt(db, article.id, tap.start, tap.surface);
-    // A repeated tap, including one on a failed lookup, never pays for a retry.
-    if (old && (old.translation || (old.error_code && !retry))) return old;
+    // Opening a saved mark must not silently translate it again after a settings change.
+    if (!changeTo && old && (old.translation || (old.error_code && !retry))) return old;
     const entry = old ?? (await rememberTap(db, article, tap));
-    if (entry.translation) return entry;
+    let target: string | undefined;
     try {
+      if (changeTo) {
+        target = await selectTarget(db, changeTo);
+        if (entry.translation && entry.target_language?.toLowerCase() === target.toLowerCase())
+          return entry;
+        const previous = await savedAnswer(db, entry.id, target);
+        if (previous && entry.lemma) {
+          return await finishTap(db, entry.id, article.language || 'und', target, {
+            ...previous,
+            lemma: entry.lemma,
+            note: previous.note ?? undefined,
+          });
+        }
+      }
       const active = await activeSettings(db);
+      target ??= active?.target ?? (await preferredTarget(db));
       if (!active) throw new TranslationError('key');
-      const settings = normalizeSettings(active);
+      const settings = normalizeSettings({ ...active, target });
       const input: TranslationInput = {
         text: tap.surface,
         sentence: context(article, tap),
@@ -105,7 +133,12 @@ export function translateTap(db: SQLiteDatabase, article: Article, tap: Tap, ret
       const result = await resultFor(db, settings, input, fingerprint);
       return await finishTap(db, entry.id, article.language || 'und', settings.target, result);
     } catch (error) {
-      return failTap(db, entry.id, error instanceof TranslationError ? error.code : 'storage');
+      const code = error instanceof TranslationError ? error.code : 'storage';
+      // Show the error alongside the prior answer. A failed switch must never
+      // hide or overwrite a working translation in the library.
+      return entry.translation
+        ? { ...entry, error_code: code }
+        : failTap(db, entry.id, code, target);
     }
   });
 }

@@ -17,7 +17,7 @@ import { pastedArticle, extractedMessage, snapshotMessage } from '@/core/extract
 import { readerMessage } from '@/core/reader';
 import { translateTap } from '@/core/ai/translate';
 import { createProvider, TranslationError, type TranslationProvider } from '@/core/ai/providers';
-import { saveSettings } from '@/core/ai/settings';
+import { activeSettings, saveSettings } from '@/core/ai/settings';
 import { articleUrl, sharedArticle } from '@/core/extractor/links';
 import { redirectSystemPath } from '../app/+native-intent';
 import { relocate } from '@/core/anchors';
@@ -234,6 +234,75 @@ describe('reading and vocabulary in SQLite', () => {
     }
     expect(provider.translate).toHaveBeenCalledTimes(4);
     expect(await db.getAllAsync('SELECT fingerprint FROM translation_cache')).toHaveLength(4);
+  });
+  test('switching languages keeps a single mark, preserves corrections, and works offline on return', async () => {
+    const { db } = fixture;
+    const { article } = await readArticle(db, 'a');
+    const first = await translateTap(db, article, tap);
+    await updateOccurrence(db, first.id, {
+      translation: 'roja',
+      user_note: 'Leaf color',
+      status: 'learning',
+    });
+    jest
+      .mocked(provider.translate)
+      .mockResolvedValueOnce({ translation: 'червоний', lemma: 'Red', note: 'Колір листя.' });
+    const second = await translateTap(db, article, tap, true, 'Ukrainian');
+    expect(second).toMatchObject({
+      id: first.id,
+      word_id: first.word_id,
+      target_language: 'Ukrainian',
+      translation: 'червоний',
+      user_note: 'Leaf color',
+      status: 'learning',
+    });
+    expect((await activeSettings(db))?.target).toBe('Ukrainian');
+    expect((await readArticle(db, 'a')).marks).toHaveLength(1);
+    expect(await listWords(db)).toHaveLength(1);
+    const newWord = await translateTap(db, article, {
+      surface: 'red',
+      sentence: 'A red leaf.',
+      start: 2,
+    });
+    expect(newWord.target_language).toBe('Ukrainian');
+    expect(jest.mocked(provider.translate).mock.calls.at(-1)?.[0].targetLang).toBe('Ukrainian');
+    await db.runAsync('DELETE FROM translation_cache');
+    await db.runAsync('DELETE FROM translation_settings');
+    expect(await translateTap(db, article, tap, true, 'Spanish')).toMatchObject({
+      translation: 'roja',
+      target_language: 'Spanish',
+      note: 'Un color.',
+      user_note: 'Leaf color',
+    });
+    expect(await translateTap(db, article, tap, true, 'Ukrainian')).toMatchObject({
+      translation: 'червоний',
+      note: 'Колір листя.',
+    });
+    expect(provider.translate).toHaveBeenCalledTimes(3);
+    await removeOccurrence(db, first.id);
+    expect(await db.getAllAsync('SELECT * FROM occurrence_translations')).toEqual([]);
+  });
+  test('a failed language switch leaves the saved answer intact and can be retried', async () => {
+    const { db } = fixture;
+    const { article } = await readArticle(db, 'a');
+    const first = await translateTap(db, article, tap);
+    jest.mocked(provider.translate).mockRejectedValueOnce(new TranslationError('offline'));
+    const failure = await translateTap(db, article, tap, true, 'French');
+    expect(failure).toMatchObject({
+      translation: 'rojo',
+      error_code: 'offline',
+      target_language: 'Spanish',
+    });
+    expect(await translateTap(db, article, tap)).toEqual(first);
+    expect(provider.translate).toHaveBeenCalledTimes(2);
+    jest.mocked(provider.translate).mockResolvedValueOnce({ translation: 'rouge', lemma: 'red' });
+    const next = await translateTap(db, article, tap, true, 'French');
+    expect(next).toMatchObject({
+      translation: 'rouge',
+      target_language: 'French',
+      error_code: null,
+    });
+    expect(provider.translate).toHaveBeenCalledTimes(3);
   });
   test('a phrase starting at the same offset as a word can be saved and removed independently', async () => {
     const { db } = fixture;

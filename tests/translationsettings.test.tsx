@@ -46,6 +46,11 @@ const call = jest.mocked(fetch);
 const press = async (label: string) => fireEvent.press(await screen.findByText(label));
 const change = async (label: string, value: string) =>
   fireEvent.changeText(await screen.findByLabelText(label), value);
+async function chooseLanguage(label: string, language: string) {
+  await fireEvent.press(await screen.findByLabelText(label));
+  await change(t.searchLanguages, language);
+  await fireEvent.press(await screen.findByRole('radio', { name: language }));
+}
 const keyInput = () => screen.getByLabelText(t.keyField);
 const hint = t.keyHint.replace('{last}', '•••• 3821');
 
@@ -55,9 +60,9 @@ async function settings() {
   await screen.findByLabelText(t.keyField);
 }
 
-function translationResponse() {
+function translationResponse(text = 'hoja') {
   const content = JSON.stringify({
-    translation: 'hoja',
+    translation: text,
     lemma: 'leaf',
     note: 'Una parte de la planta.',
   });
@@ -95,7 +100,7 @@ beforeEach(() => {
 test('Paste fills a hidden key and clears a matching clipboard only after saving', async () => {
   await settings();
   expect(read).not.toHaveBeenCalled();
-  await change(t.targetLanguage, 'Spanish');
+  await chooseLanguage(t.targetLanguage, 'Spanish');
   await press(t.paste);
   expect(keyInput().props).toMatchObject({
     secureTextEntry: true,
@@ -194,7 +199,7 @@ test('setup from a failed lookup keeps the word card open for a real retry using
   await message({ kind: 'ready', length: sentence.length });
   await message({ kind: 'tap', start: 4, surface: 'leaf', sentence, link: null });
   await press(t.configureAI);
-  await change(t.targetLanguage, 'Spanish');
+  await chooseLanguage(t.targetLanguage, 'Spanish');
   await press(t.paste);
   await press(t.saveAI);
   await screen.findByText(hint);
@@ -209,4 +214,39 @@ test('setup from a failed lookup keeps the word card open for a real retry using
   expect(options?.headers).toMatchObject({ Authorization: 'Bearer ' + secret });
   expect(options?.body).toContain('Spanish');
   expect(options?.body).not.toContain(secret);
+  call.mockRejectedValueOnce(new Error('offline'));
+  await chooseLanguage(t.translateTo + ' Spanish', 'Ukrainian');
+  expect(await screen.findByText(t.aiOffline)).toBeTruthy();
+  expect(screen.getByText(t.previousTranslation.replace('{language}', 'Spanish'))).toBeTruthy();
+  expect(screen.getByText('hoja')).toBeTruthy();
+  call.mockResolvedValueOnce(translationResponse('листок'));
+  await press(t.retry);
+  expect(await screen.findByText('листок')).toBeTruthy();
+  expect(call.mock.calls[2]?.[1]?.body).toContain('Ukrainian');
+  expect(call.mock.calls[1]?.[1]?.body).toContain('Ukrainian');
+  await chooseLanguage(t.translateTo + ' Ukrainian', 'Spanish');
+  expect(await screen.findByText('hoja')).toBeTruthy();
+  expect(call).toHaveBeenCalledTimes(3);
+});
+
+test('the language selected on a card is available in settings even before a key is added', async () => {
+  await renderRouter(routes);
+  await press(t.add);
+  await press(t.text);
+  const sentence = 'A bright star.';
+  await change(t.textField, sentence);
+  await press(t.saveRead);
+  const reader = await screen.findByTestId('reader');
+  for (const event of [
+    { kind: 'ready', length: sentence.length },
+    { kind: 'tap', start: 2, surface: 'bright', sentence, link: null },
+  ])
+    await fireEvent(reader, 'message', { nativeEvent: { data: JSON.stringify(event) } });
+  await chooseLanguage(t.translateTo + ' ' + t.defaultTarget, 'Ukrainian');
+  await screen.findByLabelText(t.translateTo + ' Ukrainian');
+  await press(t.configureAI);
+  expect((await screen.findByLabelText(t.targetLanguage)).props.accessibilityValue.text).toBe(
+    'Ukrainian',
+  );
+  expect(call).not.toHaveBeenCalled();
 });

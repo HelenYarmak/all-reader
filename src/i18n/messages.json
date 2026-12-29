@@ -66,7 +66,7 @@
     "linkError": "Couldn’t open this link.",
     "positionError": "Couldn’t save your reading position.",
     "savedWord": "Saved word",
-    "hint": "Tap a word or long-press a phrase and choose Translate.",
+    "hint": "Touch and hold a word to translate it. For a phrase, select the text and choose Translate.",
     "version": "Version",
     "license": "License",
     "storage": "Storage",
@@ -106,7 +106,7 @@
     "aiService": "Translation is temporarily unavailable. Please try again.",
     "aiStorage": "Can’t access local storage. Unlock the phone and check available space.",
     "translationTitle": "AI translations",
-    "translationIntro": "Tap a word or select a phrase to translate it. Each new lookup shares the selection and surrounding sentence with your provider. Saved translations work offline.",
+    "translationIntro": "Touch and hold a word to translate it. You can also change the language on the word card. Each new lookup shares the selection and surrounding sentence with your provider. Saved translations work offline.",
     "translationSetup": "Choose a provider and language",
     "translationProvider": "Provider",
     "openai": "OpenAI",
@@ -115,7 +115,6 @@
     "compatibleHelp": "Use an OpenAI-compatible server that accepts structured Chat Completions. For Ollama, enter the address of the computer running it and the name of an installed model.",
     "targetLanguage": "Translate into",
     "defaultTarget": "English",
-    "targetExample": "Language name or code",
     "aiModel": "Model",
     "aiEndpoint": "API base URL",
     "endpointHint": "http://192.168.1.20:11434/v1",
@@ -151,6 +150,12 @@
     "aiKeyFormat": "Enter a valid API key without spaces.",
     "settingsBusy": "Saving…",
     "aiTargetMissing": "Enter a translation language and model.",
-    "badEndpoint": "Enter an HTTP or HTTPS base address without credentials, query parameters or fragments."
+    "badEndpoint": "Enter an HTTP or HTTPS base address without credentials, query parameters or fragments.",
+    "chooseLanguage": "Choose a language",
+    "searchLanguages": "Search languages",
+    "useLanguage": "Use “{language}”",
+    "translateTo": "Translate to",
+    "switchLanguageHint": "Translate this selection and use the language for new words.",
+    "previousTranslation": "Saved in {language}"
   }
 }

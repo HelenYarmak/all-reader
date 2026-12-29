@@ -51,7 +51,7 @@ function wordAt(text, index, language) {
   return contextFor(text, left + first, line.slice(first, last), language);
 }
 
-// Use identical context rules for taps and system selections. Only a short
+// Use identical context rules for holds and system selections. Only a short
 // window from this paragraph is inspected, even for an article-sized DOM.
 function contextFor(text, start, surface, language) {
   const prior = text
@@ -169,6 +169,14 @@ function startReader(data) {
     root.textContent = data.plainText;
     root.style.whiteSpace = 'pre-wrap';
   }
+  // A real href can invoke a native link preview instead of text selection.
+  // Keep the destination for the word card and let the WebView select the text.
+  const links = new WeakMap();
+  for (const a of root.querySelectorAll('a[href]')) {
+    links.set(a, a.getAttribute('href'));
+    a.removeAttribute('href');
+  }
+  const linkFor = (el) => links.get(el.closest('a')) || null;
   const text = root.textContent;
   const fullText = text.trim();
   function nodes() {
@@ -230,11 +238,40 @@ function startReader(data) {
       marks.set(keyOf(start, surface), { start, surface });
   }
   repaint();
+  // Wrapping text nodes during a native long press invalidates the selection
+  // handles. Keep the lookup immediate and draw when the selection is gone.
+  let touching = false;
+  let pendingPaint, pendingFocus;
+  function flushPaint() {
+    if (touching) return;
+    const selection = window.getSelection();
+    if (!selection?.isCollapsed) {
+      // The card shrinks the viewport. Keep the selected word above it without
+      // replacing text nodes or disturbing the native selection handles.
+      if (pendingFocus != null && selection?.rangeCount === 1) {
+        const range = selection.getRangeAt(0);
+        const rect = range.getBoundingClientRect?.();
+        if (rect && root.contains(range.commonAncestorContainer) && rect.bottom > innerHeight - 35)
+          window.scrollBy(0, rect.bottom - innerHeight / 2);
+      }
+      return;
+    }
+    pendingPaint?.();
+    pendingPaint = null;
+    if (pendingFocus != null) {
+      focusWord(pendingFocus);
+      pendingFocus = null;
+    }
+  }
+  function draw(span) {
+    pendingPaint = pendingPaint || !span ? repaint : () => paint([span]);
+    flushPaint();
+  }
   window.removeMark = (start, surface) => {
     const key = keyOf(start, surface);
     if (marks.get(key)?.surface === surface) {
       marks.delete(key);
-      repaint();
+      draw();
     }
   };
   function lookup(tap, link) {
@@ -247,8 +284,7 @@ function startReader(data) {
         (mark) => mark.start < end && mark.start + mark.surface.length > start,
       );
       marks.set(key, { start, surface });
-      if (overlaps) repaint();
-      else paint([{ start, end }]);
+      draw(overlaps ? null : { start, end });
     }
     post({ kind: 'tap', ...tap, link });
   }
@@ -267,7 +303,10 @@ function startReader(data) {
     if (force || rect.top < 60 || rect.bottom > innerHeight - 35)
       el.scrollIntoView({ block: 'center' });
   }
-  window.revealWord = focusWord;
+  window.revealWord = (start) => {
+    pendingFocus = start;
+    flushPaint();
+  };
   let lastY = 0;
   const progress = () =>
     Math.min(1, Math.max(0, scrollY / Math.max(1, page.scrollHeight - innerHeight)));
@@ -297,55 +336,77 @@ function startReader(data) {
       img.src = source;
     }
   };
-  // Android may finish its ActionMode before the injected menu callback
-  // arrives. Save the DOM range, not just its text, to disambiguate repeats.
-  let lastRange;
-  function selectedRange() {
+  // Android may dismiss its ActionMode before the injected menu callback.
+  // Save offsets instead of a live DOM range, which painting would mutate.
+  let lastSelection, heldKey;
+  function selectedText() {
     const selection = window.getSelection();
     if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return null;
     const range = selection.getRangeAt(0);
-    return root.contains(range.commonAncestorContainer) ? range : null;
-  }
-  document.addEventListener('selectionchange', () => {
-    const range = selectedRange();
-    if (range) lastRange = range.cloneRange();
-    else if (!window.getSelection()?.isCollapsed) lastRange = null;
-  });
-  const comparable = (value) => value.trim().replace(/\s+/g, ' ');
-  window.translateSelection = (selectedText) => {
-    const range = selectedRange() ?? lastRange;
-    lastRange = null;
-    const invalid = () => post({ kind: 'invalidSelection' });
-    if (!range || !root.contains(range.commonAncestorContainer) || typeof selectedText !== 'string')
-      return invalid();
+    const parent = range.commonAncestorContainer;
+    if (!root.contains(parent)) return null;
     const raw = range.toString();
     const surface = raw.trim();
     if (
       !surface ||
       surface.length > 160 ||
       /[\r\n\u2028\u2029]/.test(surface) ||
-      !/[\p{Letter}\p{Number}]/u.test(surface) ||
-      comparable(surface) !== comparable(selectedText)
+      !/[\p{Letter}\p{Number}]/u.test(surface)
     )
-      return invalid();
+      return null;
     const prefix = document.createRange();
     prefix.setStart(root, 0);
     prefix.setEnd(range.startContainer, range.startOffset);
     const start = prefix.toString().length + raw.indexOf(surface);
-    if (!text.startsWith(surface, start)) return invalid();
-    const parent = range.commonAncestorContainer;
+    if (!text.startsWith(surface, start)) return null;
     const el = parent.nodeType === Node.ELEMENT_NODE ? parent : parent.parentElement;
-    const link = el.closest('a')?.getAttribute('href') || null;
+    return { start, surface, link: linkFor(el) };
+  }
+  document.addEventListener('selectionchange', () => {
+    if (window.getSelection()?.isCollapsed) flushPaint();
+    else lastSelection = selectedText();
+  });
+  const comparable = (value) => value.trim().replace(/\s+/g, ' ');
+  window.translateSelection = (value) => {
+    cancelHold();
+    const selected = window.getSelection()?.isCollapsed ? lastSelection : selectedText();
+    lastSelection = null;
+    if (
+      !selected ||
+      typeof value !== 'string' ||
+      comparable(selected.surface) !== comparable(value)
+    )
+      return post({ kind: 'invalidSelection' });
+    const { start, surface, link } = selected;
     window.getSelection()?.removeAllRanges();
-    lookup(contextFor(text, start, surface, data.language), link);
+    flushPaint();
+    // Android may also offer Translate for the word we just looked up.
+    if (heldKey !== keyOf(start, surface))
+      lookup(contextFor(text, start, surface, data.language), link);
+    heldKey = null;
   };
-  root.addEventListener('click', (e) => e.preventDefault());
-  function point(x, y) {
+  window.clearReaderSelection = () => {
+    cancelHold();
+    touching = false;
+    lastSelection = null;
+    heldKey = null;
+    pendingFocus = null;
+    window.getSelection()?.removeAllRanges();
+    flushPaint();
+  };
+  function caretAt(x, y) {
     const pos = document.caretPositionFromPoint?.(x, y);
     const caret = pos ? null : document.caretRangeFromPoint?.(x, y);
     const node = pos?.offsetNode ?? caret?.startContainer;
     const at = pos?.offset ?? caret?.startOffset;
-    if (!node || node.nodeType !== 3 || !root.contains(node)) return;
+    if (!node || node.nodeType !== 3 || !root.contains(node)) return null;
+    return { node, at };
+  }
+  function point(x, y, origin) {
+    // An image can load and move a different word under a stationary finger.
+    const { node, at } = origin;
+    const current = caretAt(x, y);
+    if (current?.node !== node || current.at !== at) return;
     const range = document.createRange();
     for (let i of [at, at - 1]) {
       if (i < 0 || i >= node.length) continue;
@@ -363,8 +424,19 @@ function startReader(data) {
       const index = range.toString().length;
       const word = wordAt(text, index, data.language);
       if (!word) return;
-      const link = node.parentElement.closest('a')?.getAttribute('href') || null;
-      // For overlap prefer the most specific saved span at the tapped letter.
+      // Don't take over a phrase selection or a selection outside this word.
+      if (!window.getSelection()?.isCollapsed) {
+        const selected = selectedText();
+        if (
+          !selected ||
+          selected.start < word.start ||
+          selected.start + selected.surface.length > word.start + word.surface.length ||
+          index < selected.start ||
+          index >= selected.start + selected.surface.length
+        )
+          return;
+      }
+      // For overlap prefer the most specific saved span at the held letter.
       let saved;
       for (const mark of marks.values()) {
         if (
@@ -374,24 +446,45 @@ function startReader(data) {
         )
           saved = mark;
       }
-      lookup(saved ? contextFor(text, saved.start, saved.surface, data.language) : word, link);
+      const tap = saved ? contextFor(text, saved.start, saved.surface, data.language) : word;
+      heldKey = keyOf(tap.start, tap.surface);
+      lookup(tap, linkFor(node.parentElement));
       return;
     }
   }
-  let start;
-  const cancel = () => {
-    start = null;
-  };
+  // Stay passive so a WebView can also select text and expose its native
+  // Translate / Copy menu. A short press never performs a lookup on release.
+  const holdMs = 450;
+  let hold;
+  function cancelHold() {
+    if (hold) clearTimeout(hold.timer);
+    hold = null;
+  }
+  function release() {
+    cancelHold();
+    touching = false;
+    requestAnimationFrame(flushPaint);
+  }
   document.addEventListener(
     'touchstart',
     (e) => {
       interacted = true;
-      if (window.getSelection()?.isCollapsed) lastRange = null;
-      const t = e.touches[0];
-      start =
-        e.touches.length === 1 && root.contains(e.target) && !e.target.closest('img')
-          ? { x: t.clientX, y: t.clientY, scroll: scrollY, time: Date.now() }
-          : null;
+      touching = true;
+      cancelHold();
+      heldKey = null;
+      if (!window.getSelection()?.isCollapsed) return;
+      lastSelection = null;
+      if (e.touches.length !== 1 || !root.contains(e.target) || e.target.closest?.('img')) return;
+      const { clientX: x, clientY: y, identifier } = e.touches[0];
+      const origin = caretAt(x, y);
+      if (!origin) return;
+      const left = scrollX;
+      const top = scrollY;
+      const timer = setTimeout(() => {
+        hold = null;
+        if (scrollX === left && scrollY === top) point(x, y, origin);
+      }, holdMs);
+      hold = { x, y, identifier, timer };
     },
     { passive: true },
   );
@@ -399,30 +492,22 @@ function startReader(data) {
     'touchmove',
     (e) => {
       const t = e.touches[0];
-      if (start && (!t || Math.hypot(start.x - t.clientX, start.y - t.clientY) > 9)) cancel();
-    },
-    { passive: true },
-  );
-  document.addEventListener('touchcancel', cancel);
-  document.addEventListener(
-    'touchend',
-    (e) => {
-      const t = e.changedTouches[0];
-      const touch = start;
-      cancel();
       if (
-        !touch ||
-        !t ||
-        Date.now() - touch.time > 420 ||
-        !window.getSelection()?.isCollapsed ||
-        Math.abs(scrollY - touch.scroll) > 3 ||
-        Math.hypot(touch.x - t.clientX, touch.y - t.clientY) > 9
+        hold &&
+        (e.touches.length !== 1 ||
+          t.identifier !== hold.identifier ||
+          Math.hypot(hold.x - t.clientX, hold.y - t.clientY) > 9)
       )
-        return;
-      point(t.clientX, t.clientY);
+        cancelHold();
     },
     { passive: true },
   );
+  // Capture scroll from nested tables/code blocks as well as the page.
+  window.addEventListener('scroll', cancelHold, { capture: true, passive: true });
+  for (const type of ['touchend', 'touchcancel', 'visibilitychange'])
+    document.addEventListener(type, release, { passive: true });
+  window.addEventListener('blur', release);
+  window.addEventListener('pagehide', release);
   requestAnimationFrame(() => {
     restore();
     lastY = scrollY;

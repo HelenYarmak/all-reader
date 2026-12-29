@@ -44,9 +44,9 @@ test('a fresh database migrates once and persists the theme after reopening', as
   }
 });
 
-test('upgrading a stage 2 library keeps anchors and real answers, but retires demo answers', async () => {
+// Start with an older preview's actual schema, then add representative data.
+async function installPreview(version: 2 | 3) {
   const { db, sql } = fixture;
-  // Run the two shipped migrations to create a database identical to the preview's.
   const exec = db.execAsync.bind(db);
   let step = 0;
   await migrate({
@@ -54,11 +54,47 @@ test('upgrading a stage 2 library keeps anchors and real answers, but retires de
     withTransactionAsync: db.withTransactionAsync.bind(db),
     execAsync: async (source) => {
       if (source.startsWith('PRAGMA foreign_keys')) return exec(source);
-      if (++step <= 2) return exec(source);
+      if (++step <= version) return exec(source);
     },
   });
+  sql.exec('PRAGMA user_version=' + version);
+}
+
+test('upgrading 0.3.0 keeps provider, preferred language, corrections, notes and statuses', async () => {
+  const { db, sql } = fixture;
+  await installPreview(3);
   sql.exec(`
- PRAGMA user_version=2;
+ INSERT INTO translation_profiles(provider,model,endpoint) VALUES ('compatible','local-test','https://server.example/v1');
+ INSERT INTO translation_settings VALUES (1,'compatible','Ukrainian');
+ INSERT INTO articles(id,title,html,plain_text,saved_at) VALUES ('a','News','The network.','The network.',1);
+ INSERT INTO words(id,lemma,language,status) VALUES ('n','network','en','known');
+ INSERT INTO occurrences(id,article_id,word_id,surface,sentence,start_offset,translation,target_language,user_note,created_at)
+ VALUES ('x','a','n','network','The network.',4,'мережа','Ukrainian','My note',1),
+ ('y','a','n','The','The network.',0,'цей',NULL,'Added manually',2);
+ `);
+  await migrate(db);
+  expect(sql.prepare('SELECT * FROM translation_settings').get()).toEqual({
+    id: 1,
+    provider: 'compatible',
+    target_language: 'Ukrainian',
+  });
+  expect(sql.prepare('SELECT model FROM translation_profiles').get()).toMatchObject({
+    model: 'local-test',
+  });
+  expect(
+    sql.prepare('SELECT translation,target_language,user_note FROM occurrences ORDER BY id').all(),
+  ).toEqual([
+    { translation: 'мережа', target_language: 'Ukrainian', user_note: 'My note' },
+    { translation: 'цей', target_language: 'Ukrainian', user_note: 'Added manually' },
+  ]);
+  expect(sql.prepare('SELECT status FROM words').get()).toMatchObject({ status: 'known' });
+  expect(sql.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+});
+
+test('upgrading a stage 2 library keeps anchors and real answers, but retires demo answers', async () => {
+  const { db, sql } = fixture;
+  await installPreview(2);
+  sql.exec(`
  INSERT INTO articles(id,title,html,plain_text,saved_at) VALUES ('a','Test','Turn a page.','Turn a page.',1);
  INSERT INTO words(id,lemma,language) VALUES ('w','page','en'),('t','turn','en');
  INSERT INTO occurrences(id,article_id,word_id,surface,sentence,start_offset,before_text,after_text,translation,target_language,note,created_at)

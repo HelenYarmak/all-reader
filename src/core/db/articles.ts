@@ -260,6 +260,13 @@ async function wordFor(db: SQLiteDatabase, lemma: string, language: string) {
   if (!word) throw new Error('Missing word');
   return word.id;
 }
+export async function savedAnswer(db: SQLiteDatabase, id: string, target: string) {
+  return db.getFirstAsync<{ translation: string; note: string | null }>(
+    'SELECT translation,note FROM occurrence_translations WHERE occurrence_id=? AND target_language=?',
+    id,
+    target,
+  );
+}
 export async function finishTap(
   db: SQLiteDatabase,
   id: string,
@@ -269,8 +276,23 @@ export async function finishTap(
 ) {
   await writeTransaction(db, async () => {
     const saved = await occurrenceById(db, id);
-    if (saved.translation) return;
-    const wordId = await wordFor(db, result.lemma.normalize('NFC'), language);
+    if (saved.translation && saved.target_language) {
+      if (saved.target_language.toLowerCase() === target.toLowerCase()) return;
+      // Preserve the actual displayed text, which can differ from the provider cache.
+      await db.runAsync(
+        'INSERT OR REPLACE INTO occurrence_translations(occurrence_id,target_language,translation,note) VALUES (?,?,?,?)',
+        id,
+        saved.target_language,
+        saved.translation,
+        saved.note,
+      );
+      await db.runAsync(
+        'DELETE FROM occurrence_translations WHERE occurrence_id=? AND target_language=?',
+        id,
+        target,
+      );
+    }
+    const wordId = saved.word_id ?? (await wordFor(db, result.lemma.normalize('NFC'), language));
     await db.runAsync(
       'UPDATE occurrences SET word_id=?,translation=?,note=?,target_language=?,error_code=NULL WHERE id=?',
       wordId,
@@ -282,11 +304,12 @@ export async function finishTap(
   });
   return occurrenceById(db, id);
 }
-export async function failTap(db: SQLiteDatabase, id: string, code: ErrorCode) {
+export async function failTap(db: SQLiteDatabase, id: string, code: ErrorCode, target?: string) {
   await writeTransaction(db, async () => {
     await db.runAsync(
-      'UPDATE occurrences SET error_code=? WHERE id=? AND translation IS NULL',
+      'UPDATE occurrences SET error_code=?,target_language=coalesce(?,target_language) WHERE id=? AND translation IS NULL',
       code,
+      target ?? null,
       id,
     );
   });

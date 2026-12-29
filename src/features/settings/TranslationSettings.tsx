@@ -6,6 +6,7 @@ import {
   KeyboardAvoidingView,
   Linking,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,6 +26,7 @@ import {
   insecureAddress,
   keyHint,
   normalizeSettings,
+  preferredTarget,
   savedProfile,
   saveSettings,
   type Profile,
@@ -34,6 +36,7 @@ import { useReader } from '@/ui/AppState';
 import { Action } from '@/ui/Action';
 import { serif } from '@/ui/theme';
 import { t } from '@/i18n';
+import { LanguagePicker } from './LanguagePicker';
 
 const keyPages = {
   openai: 'https://platform.openai.com/api-keys',
@@ -50,6 +53,7 @@ type Editor = Profile & { hint: string; original: string };
 export function TranslationSettings({ close }: { close: () => void }) {
   const { db, colors } = useReader();
   const [editor, setEditor] = useState<Editor>();
+  const [choosing, setChoosing] = useState(false);
   const [target, setTarget] = useState(t.defaultTarget);
   const [input, setInput] = useState('');
   const pasted = useRef<string | null>(null);
@@ -65,10 +69,11 @@ export function TranslationSettings({ close }: { close: () => void }) {
     async function load() {
       const active = await activeSettings(db);
       const profile = await savedProfile(db, provider ?? active?.provider ?? 'openai');
+      const language = active?.target ?? (await preferredTarget(db));
       const hint = await keyHint(profile);
       if (stopped) return;
       setEditor({ ...profile, original: profile.endpoint, hint });
-      if (!provider && active) setTarget(active.target);
+      if (!provider) setTarget(language);
       setBusy(null);
     }
     load().catch(() => {
@@ -251,145 +256,173 @@ export function TranslationSettings({ close }: { close: () => void }) {
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        {heading}
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
-          <Text
-            accessibilityRole="header"
-            style={{ fontFamily: serif, fontSize: 32, color: colors.title }}
-          >
-            {t.translationTitle}
-          </Text>
-          <Text style={text}>{t.translationIntro}</Text>
-
-          <Text style={label}>{t.targetLanguage}</Text>
-          <TextInput
-            {...inputProps}
+        {choosing ? (
+          <LanguagePicker
             value={target}
-            maxLength={60}
-            accessibilityLabel={t.targetLanguage}
-            placeholder={t.targetExample}
-            selectTextOnFocus
-            onChangeText={(value) => {
+            onClose={() => setChoosing(false)}
+            onChange={(value) => {
               setTarget(value);
               setStatus('');
+              setChoosing(false);
             }}
           />
+        ) : (
+          <>
+            {heading}
+            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+              <Text
+                accessibilityRole="header"
+                style={{ fontFamily: serif, fontSize: 32, color: colors.title }}
+              >
+                {t.translationTitle}
+              </Text>
+              <Text style={text}>{t.translationIntro}</Text>
 
-          <Text style={label}>{t.translationProvider}</Text>
-          <View style={styles.row}>
-            {providers.map((id) => (
-              <Action
-                key={id}
+              <Text style={label}>{t.targetLanguage}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t.targetLanguage}
+                accessibilityValue={{ text: target }}
                 disabled={disabled}
-                label={t[id]}
-                selected={id === current}
-                onPress={() => switchTo(id)}
-              />
-            ))}
-          </View>
-          {custom ? (
-            <>
-              <Text style={text}>{t.compatibleHelp}</Text>
-              <Text style={label}>{t.aiEndpoint}</Text>
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setChoosing(true);
+                }}
+                style={({ pressed }) => [
+                  ...field,
+                  {
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 8,
+                    opacity: pressed ? 0.7 : 1,
+                  },
+                ]}
+              >
+                <Text style={{ color: colors.title, fontSize: 16, flex: 1 }}>{target}</Text>
+                <Text style={{ color: colors.accent, fontSize: 21 }}>›</Text>
+              </Pressable>
+
+              <Text style={label}>{t.translationProvider}</Text>
+              <View style={styles.row}>
+                {providers.map((id) => (
+                  <Action
+                    key={id}
+                    disabled={disabled}
+                    label={t[id]}
+                    selected={id === current}
+                    onPress={() => switchTo(id)}
+                  />
+                ))}
+              </View>
+              {custom ? (
+                <>
+                  <Text style={text}>{t.compatibleHelp}</Text>
+                  <Text style={label}>{t.aiEndpoint}</Text>
+                  <TextInput
+                    {...inputProps}
+                    keyboardType="url"
+                    maxLength={400}
+                    value={endpoint}
+                    accessibilityLabel={t.aiEndpoint}
+                    placeholder={t.endpointHint}
+                    onChangeText={(value) => {
+                      resetKey();
+                      setEditor({ ...form, endpoint: value });
+                    }}
+                  />
+                  {!sameAddress && !!form.hint && <Text style={text}>{t.keyAddressChange}</Text>}
+                  {warning && (
+                    <Text accessibilityRole="alert" style={[text, { color: colors.title }]}>
+                      {warning === 'public' ? t.aiPublic : t.aiLocal}
+                    </Text>
+                  )}
+                </>
+              ) : (
+                <Text style={text}>{endpoint}</Text>
+              )}
+
+              <Text style={label}>{t.aiModel}</Text>
               <TextInput
                 {...inputProps}
-                keyboardType="url"
-                maxLength={400}
-                value={endpoint}
-                accessibilityLabel={t.aiEndpoint}
-                placeholder={t.endpointHint}
+                maxLength={150}
+                value={model}
+                placeholder={defaults[current].model}
+                accessibilityLabel={t.aiModel}
                 onChangeText={(value) => {
-                  resetKey();
-                  setEditor({ ...form, endpoint: value });
+                  setEditor({ ...form, model: value });
+                  setStatus('');
                 }}
               />
-              {!sameAddress && !!form.hint && <Text style={text}>{t.keyAddressChange}</Text>}
-              {warning && (
-                <Text accessibilityRole="alert" style={[text, { color: colors.title }]}>
-                  {warning === 'public' ? t.aiPublic : t.aiLocal}
+
+              <View style={[styles.row, { justifyContent: 'space-between' }]}>
+                <Text style={label}>{custom ? t.optionalKey : t.keyField}</Text>
+                {!custom && (
+                  <Action
+                    label={t.getKey}
+                    onPress={() =>
+                      void Linking.openURL(keyPages[current]).catch(() => setStatus(t.linkError))
+                    }
+                  />
+                )}
+              </View>
+              {hint !== '' && <Text style={text}>{t.keyHint.replace('{last}', hint)}</Text>}
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <TextInput
+                  {...inputProps}
+                  style={[...field, { flex: 1 }]}
+                  maxLength={1400}
+                  accessibilityLabel={t.keyField}
+                  value={input}
+                  secureTextEntry
+                  autoComplete="off"
+                  textContentType="none"
+                  importantForAutofill="noExcludeDescendants"
+                  keyboardType={Platform.OS === 'ios' ? 'ascii-capable' : 'default'}
+                  placeholder={hint ? t.replaceKey : t.keyPlaceholder}
+                  onChangeText={(value) => resetKey(value)}
+                />
+                <Action label={t.paste} onPress={pasteKey} disabled={disabled} />
+              </View>
+              <Text style={text}>
+                {t.keyPrivate} {t.keyboardWarning}
+              </Text>
+              <View style={styles.row}>
+                {offerClear && (
+                  <Action label={t.clipboardPrompt} onPress={clear} disabled={disabled} />
+                )}
+                {!!hint && (
+                  <Action label={t.deleteKey} onPress={confirmRemove} disabled={disabled} />
+                )}
+              </View>
+              <Text style={text}>
+                {!custom && t.aiBilling} {t.aiTestHint}
+              </Text>
+              {!!status && (
+                <Text
+                  accessibilityRole="alert"
+                  accessibilityLiveRegion="polite"
+                  style={{ fontSize: 16, lineHeight: 22, color: colors.accent }}
+                >
+                  {status}
                 </Text>
               )}
-            </>
-          ) : (
-            <Text style={text}>{endpoint}</Text>
-          )}
-
-          <Text style={label}>{t.aiModel}</Text>
-          <TextInput
-            {...inputProps}
-            maxLength={150}
-            value={model}
-            placeholder={defaults[current].model}
-            accessibilityLabel={t.aiModel}
-            onChangeText={(value) => {
-              setEditor({ ...form, model: value });
-              setStatus('');
-            }}
-          />
-
-          <View style={[styles.row, { justifyContent: 'space-between' }]}>
-            <Text style={label}>{custom ? t.optionalKey : t.keyField}</Text>
-            {!custom && (
-              <Action
-                label={t.getKey}
-                onPress={() =>
-                  void Linking.openURL(keyPages[current]).catch(() => setStatus(t.linkError))
-                }
-              />
-            )}
-          </View>
-          {hint !== '' && <Text style={text}>{t.keyHint.replace('{last}', hint)}</Text>}
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <TextInput
-              {...inputProps}
-              style={[...field, { flex: 1 }]}
-              maxLength={1400}
-              accessibilityLabel={t.keyField}
-              value={input}
-              secureTextEntry
-              autoComplete="off"
-              textContentType="none"
-              importantForAutofill="noExcludeDescendants"
-              keyboardType={Platform.OS === 'ios' ? 'ascii-capable' : 'default'}
-              placeholder={hint ? t.replaceKey : t.keyPlaceholder}
-              onChangeText={(value) => resetKey(value)}
-            />
-            <Action label={t.paste} onPress={pasteKey} disabled={disabled} />
-          </View>
-          <Text style={text}>
-            {t.keyPrivate} {t.keyboardWarning}
-          </Text>
-          <View style={styles.row}>
-            {offerClear && <Action label={t.clipboardPrompt} onPress={clear} disabled={disabled} />}
-            {!!hint && <Action label={t.deleteKey} onPress={confirmRemove} disabled={disabled} />}
-          </View>
-          <Text style={text}>
-            {!custom && t.aiBilling} {t.aiTestHint}
-          </Text>
-          {!!status && (
-            <Text
-              accessibilityRole="alert"
-              accessibilityLiveRegion="polite"
-              style={{ fontSize: 16, lineHeight: 22, color: colors.accent }}
-            >
-              {status}
-            </Text>
-          )}
-          <View style={[styles.row, { justifyContent: 'space-between', marginTop: 4 }]}>
-            <Action
-              label={busy === 'test' ? t.testing : t.testProvider}
-              disabled={disabled}
-              selected
-              onPress={() => submit(true)}
-            />
-            <Action
-              label={busy === 'save' ? t.settingsBusy : t.saveAI}
-              disabled={disabled}
-              primary
-              onPress={() => submit(false)}
-            />
-          </View>
-        </ScrollView>
+              <View style={[styles.row, { justifyContent: 'space-between', marginTop: 4 }]}>
+                <Action
+                  label={busy === 'test' ? t.testing : t.testProvider}
+                  disabled={disabled}
+                  selected
+                  onPress={() => submit(true)}
+                />
+                <Action
+                  label={busy === 'save' ? t.settingsBusy : t.saveAI}
+                  disabled={disabled}
+                  primary
+                  onPress={() => submit(false)}
+                />
+              </View>
+            </ScrollView>
+          </>
+        )}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

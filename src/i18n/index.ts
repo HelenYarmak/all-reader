@@ -1,3 +1,4 @@
+import catalog from './languages.json';
 import translations from './messages.json';
 
 type Messages = typeof translations.en;
@@ -8,4 +9,8 @@ export function messagesFor(locale: string): Messages {
   return { ...translations.en, ...locales[language], ...locales[locale] };
 }
 
-export const t = messagesFor(Intl.DateTimeFormat().resolvedOptions().locale);
+const locale = Intl.DateTimeFormat().resolvedOptions().locale;
+const languageLists: Record<string, string[]> = catalog;
+export const languages =
+  languageLists[locale] ?? languageLists[locale.split('-')[0] ?? 'en'] ?? catalog.en;
+export const t = messagesFor(locale);
