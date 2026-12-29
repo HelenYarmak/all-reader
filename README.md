@@ -2,7 +2,7 @@
 
 A private reading app for Android and iPhone. Save an article, reopen it offline and tap a word to underline that occurrence and keep its sentence in Vocabulary. No account is required.
 
-**Stage 2 preview, version 0.2.0.** The word card uses a local demo provider. It shows a placeholder translation and the lowercase form of the word. Real translation, phrase selection and API settings come in Stage 3. Folder management, vocabulary search and data export are still ahead.
+**Stage 2 preview, version 0.2.1.** The word card uses a local demo provider. It shows a placeholder translation and the lowercase form of the word. Real translation, phrase selection and API settings come in Stage 3. Folder management, vocabulary search and data export are still ahead.
 
 ## Save your first article
 

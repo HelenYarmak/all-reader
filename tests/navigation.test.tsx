@@ -1,3 +1,4 @@
+import { getStringAsync } from 'expo-clipboard';
 import { getSharedPayloads, clearSharedPayloads } from 'expo-sharing';
 import { Alert, Linking } from 'react-native';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
@@ -18,6 +19,7 @@ jest.mock('react-native-webview', () => {
     },
   };
 });
+jest.mock('expo-clipboard', () => ({ getStringAsync: jest.fn() }));
 jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
 jest.mock('expo-sharing', () => ({
   getSharedPayloads: jest.fn(() => []),
@@ -153,19 +155,75 @@ test('manual text import still works if no sharing entitlement is available', as
 });
 
 test('a second share can enter an already open app', async () => {
-  const events = jest.spyOn(Linking, 'addEventListener');
-  try {
-    await renderRouter(routes);
-    await screen.findByText(t.inboxTitle);
-    const event = events.mock.calls.filter(([name]) => name === 'url').at(-1)?.[1];
-    expect(event).toBeDefined();
-    const link = 'https://stories.example.org/warm';
-    jest.mocked(getSharedPayloads).mockReturnValueOnce([{ value: link, shareType: 'url' }]);
-    await act(async () => event!({ url: 'allreader://expo-sharing' }));
-    expect(
-      (await screen.findByTestId('site', { includeHiddenElements: true })).props.source.uri,
-    ).toBe(link);
-  } finally {
-    events.mockRestore();
-  }
+  const events = jest.mocked(Linking.addEventListener);
+  events.mockClear();
+  await renderRouter(routes);
+  await screen.findByText(t.inboxTitle);
+  const event = events.mock.calls.filter(([name]) => name === 'url').at(-1)?.[1];
+  expect(event).toBeDefined();
+  const link = 'https://stories.example.org/warm';
+  jest.mocked(getSharedPayloads).mockReturnValueOnce([{ value: link, shareType: 'url' }]);
+  await act(async () => event!({ url: 'allreader://expo-sharing' }));
+  expect(
+    (await screen.findByTestId('site', { includeHiddenElements: true })).props.source.uri,
+  ).toBe(link);
+});
+
+test('a pasted link saves to Inbox and opens the reader without a share event', async () => {
+  const url = 'https://stories.example.org/paste';
+  jest.mocked(getStringAsync).mockResolvedValueOnce(url);
+  await renderRouter(routes);
+  await fireEvent.press(await screen.findByText(t.add));
+  await fireEvent.press(screen.getByText(t.paste));
+  expect(screen.getByLabelText(t.address).props.value).toBe(url);
+  await fireEvent.press(screen.getByText(t.saveRead));
+  const site = await screen.findByTestId('site', { includeHiddenElements: true });
+  expect(site.props.source.uri).toBe(url);
+  await fireEvent(site, 'message', {
+    nativeEvent: {
+      url: new URL(url).origin,
+      data: JSON.stringify({ kind: 'snapshot', html: '<article>Marked</article>', url }),
+    },
+  });
+  const parser = await screen.findByTestId('parser', { includeHiddenElements: true });
+  await fireEvent(parser, 'message', {
+    nativeEvent: {
+      data: JSON.stringify({
+        kind: 'article',
+        html: '<p>Marked</p>',
+        plainText: 'Marked',
+        title: 'Saved from the clipboard',
+        author: null,
+        published: null,
+        language: 'en',
+        images: [],
+      }),
+    },
+  });
+  const reader = await screen.findByTestId('reader');
+  await fireEvent(reader, 'message', {
+    nativeEvent: { data: JSON.stringify({ kind: 'ready', length: 6 }) },
+  });
+  await fireEvent.press(screen.getByText(t.close));
+  expect(await screen.findByText('Saved from the clipboard')).toBeTruthy();
+});
+test('a missing page origin and a lost browser process leave a way to retry', async () => {
+  const url = 'https://stories.example.org/retry';
+  jest.mocked(getSharedPayloads).mockReturnValueOnce([{ value: url, shareType: 'url' }]);
+  await renderRouter(routes);
+  const site = await screen.findByTestId('site', { includeHiddenElements: true });
+  await fireEvent(site, 'message', {
+    nativeEvent: {
+      url: null,
+      data: JSON.stringify({ kind: 'snapshot', html: '<article>Content</article>', url }),
+    },
+  });
+  expect(await screen.findByText(t.pageHelp)).toBeTruthy();
+  await fireEvent(screen.getByTestId('site'), 'renderProcessGone', {
+    nativeEvent: { didCrash: true },
+  });
+  expect(await screen.findByText(t.loadFailed)).toBeTruthy();
+  expect(screen.getByLabelText(t.address).props.value).toBe(url);
+  await fireEvent.press(screen.getByText(t.saveRead));
+  expect(await screen.findByTestId('site', { includeHiddenElements: true })).toBeTruthy();
 });

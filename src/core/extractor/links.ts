@@ -1,7 +1,8 @@
 const tracking = /^(utm_.*|fbclid|gclid|dclid|mc_cid|mc_eid|msclkid|igshid|_hsenc|_hsmi|yclid)$/i;
 
 // WHATWG parsing normalizes decimal, hexadecimal and shortened IPv4 literals.
-export function articleUrl(raw: string, canonical = true): string | null {
+export function articleUrl(raw: unknown, canonical = true): string | null {
+  if (typeof raw !== 'string') return null;
   const text = raw.trim();
   if (text.length > 4096 || !/^https?:\/\//i.test(text) || /[\u0000-\u0020\\]/.test(text))
     return null;

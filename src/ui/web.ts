@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 export const webPolicy = {
   originWhitelist: ['*'],
   onOpenWindow: () => {},
@@ -18,5 +20,7 @@ export const isolatedWeb = {
   onShouldStartLoadWithRequest: ({ url }: { url: string }) => url === 'about:blank',
   domStorageEnabled: false,
   cacheEnabled: false,
-  dataDetectorTypes: 'none' as const,
+  // Only iOS interprets data detectors. Android forwards the raw prop to
+  // a native ReadableArray cast, so even the string "none" can close the app.
+  ...(Platform.OS === 'ios' ? { dataDetectorTypes: ['none'] as 'none'[] } : {}),
 };
