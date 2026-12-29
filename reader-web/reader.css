@@ -13,6 +13,8 @@ main {
   padding: 30px 6% 20vh;
 }
 main > header {
+  -webkit-user-select: none;
+  user-select: none;
   font:
     500 14px/1.6 system-ui,
     sans-serif;

@@ -3,7 +3,7 @@
     "name": "All Reader",
     "slug": "all-reader",
     "scheme": "allreader",
-    "version": "0.2.1",
+    "version": "0.3.0",
     "platforms": ["ios", "android"],
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -14,9 +14,16 @@
     "ios": {
       "bundleIdentifier": "org.adhdstudio.allreader",
       "supportsTablet": true,
-      "buildNumber": "3",
+      "buildNumber": "4",
       "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Connect to the translation server you choose on your local network.",
         "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSExceptionDomains": {
+            "10.0.0.0/8": { "NSExceptionAllowsInsecureHTTPLoads": true },
+            "172.16.0.0/12": { "NSExceptionAllowsInsecureHTTPLoads": true },
+            "192.168.0.0/16": { "NSExceptionAllowsInsecureHTTPLoads": true }
+          },
           "NSAllowsArbitraryLoadsInWebContent": true
         }
       }
@@ -36,11 +43,12 @@
         "foregroundImage": "./assets/foreground.png",
         "backgroundColor": "#102728"
       },
-      "versionCode": 3
+      "versionCode": 4
     },
     "plugins": [
       "expo-router",
       "expo-sqlite",
+      ["expo-secure-store", { "configureAndroidBackup": true, "faceIDPermission": false }],
       [
         "expo-splash-screen",
         {

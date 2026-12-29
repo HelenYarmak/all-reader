@@ -65,6 +65,53 @@ const migrations = [
   );
   CREATE INDEX occurrences_by_article ON occurrences(article_id, start_offset);
   `,
+  `
+  -- An overlapping phrase and its first word can have the same starting offset.
+  CREATE TABLE occurrences_v3 (
+    id TEXT PRIMARY KEY NOT NULL,
+    article_id TEXT REFERENCES articles(id) ON DELETE SET NULL,
+    word_id TEXT REFERENCES words(id) ON DELETE SET NULL,
+    surface TEXT NOT NULL,
+    sentence TEXT NOT NULL,
+    start_offset INTEGER CHECK (start_offset >= 0),
+    before_text TEXT NOT NULL DEFAULT '',
+    after_text TEXT NOT NULL DEFAULT '',
+    translation TEXT,
+    target_language TEXT,
+    note TEXT,
+    user_note TEXT,
+    error_code TEXT,
+    created_at INTEGER NOT NULL,
+    UNIQUE (article_id, start_offset, surface)
+  );
+  INSERT INTO occurrences_v3
+   (id,article_id,word_id,surface,sentence,start_offset,before_text,after_text,translation,target_language,note,created_at)
+   SELECT id,article_id,word_id,surface,sentence,start_offset,before_text,after_text,translation,target_language,note,created_at FROM occurrences;
+  -- Preserve the marks and sentences, but never treat a demo answer as paid data.
+  UPDATE occurrences_v3 SET translation=NULL,note=NULL,word_id=NULL,target_language=NULL WHERE target_language='demo';
+  DELETE FROM words WHERE id IN (SELECT word_id FROM occurrences WHERE target_language='demo')
+    AND NOT EXISTS (SELECT 1 FROM occurrences_v3 WHERE word_id=words.id);
+  DROP TABLE occurrences;
+  ALTER TABLE occurrences_v3 RENAME TO occurrences;
+  CREATE INDEX occurrences_by_word ON occurrences(word_id, created_at DESC);
+  CREATE INDEX occurrences_by_article ON occurrences(article_id,start_offset);
+
+  CREATE TABLE translation_cache (
+    fingerprint TEXT PRIMARY KEY NOT NULL,
+    translation TEXT NOT NULL,
+    lemma TEXT NOT NULL,
+    note TEXT
+  );
+  CREATE TABLE translation_profiles (
+    provider TEXT PRIMARY KEY NOT NULL CHECK(provider IN ('openai','anthropic','compatible')),
+    model TEXT NOT NULL, endpoint TEXT NOT NULL
+  );
+  CREATE TABLE translation_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    provider TEXT NOT NULL REFERENCES translation_profiles(provider),
+    target_language TEXT NOT NULL
+  );
+  `,
 ] as const;
 
 export const schemaVersion = migrations.length;

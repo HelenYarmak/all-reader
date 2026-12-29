@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { captureScript, parserDocument } from '@/core/extractor/offline';
 import { extractedMessage, snapshotMessage } from '@/core/extractor/content';
-import { readerDocument } from '@/core/reader';
+import { readerDocument, readerMessage } from '@/core/reader';
 import { palettes } from '@/ui/theme';
 import web from '@/web-sources.json';
 import { defaultTypography } from '@/core/db/articles';
@@ -162,4 +162,152 @@ test('a change in parsed markup falls back to safe plain text with the original 
   expect(root.textContent).toBe(body.plainText);
   expect(root.querySelector('text')).toBeNull();
   expect(root.querySelector('mark').textContent).toBe('correct');
+});
+
+function select(w, startNode, start, endNode, end) {
+  const range = w.document.createRange();
+  range.setStart(startNode, start);
+  range.setEnd(endNode, end);
+  w.getSelection().removeAllRanges();
+  w.getSelection().addRange(range);
+  w.document.dispatchEvent(new w.Event('selectionchange'));
+}
+function tapLetter(w, node, offset) {
+  w.document.caretRangeFromPoint = () => ({ startContainer: node, startOffset: offset });
+  w.Range.prototype.getClientRects = () => [{ left: 0, top: 0, right: 10, bottom: 10 }];
+  const target = node.parentElement;
+  for (const type of ['touchstart', 'touchend']) {
+    const event = new w.Event(type, { bubbles: true });
+    event.touches = event.changedTouches = [{ clientX: 3, clientY: 3 }];
+    target.dispatchEvent(event);
+  }
+}
+
+test('the native Translate action targets just the selected repeat across inline nodes, even after dismissal', () => {
+  const plainText = '🦦 A red kite. A red kite floats away! Next.';
+  const w = rendered({
+    html: '<p>🦦 A red kite. A <a href="https://example.org/kite">red <b>kite</b></a> floats away! Next.</p>',
+    plainText,
+  });
+  const root = w.document.querySelector('article');
+  const link = root.querySelector('a');
+  const bold = link.querySelector('b');
+  select(w, link.firstChild, 0, bold.firstChild, 4);
+  // The Android selection can be cleared before the injected script runs.
+  w.getSelection().removeAllRanges();
+  w.document.dispatchEvent(new w.Event('selectionchange'));
+  w.translateSelection('red kite');
+  const start = plainText.lastIndexOf('red kite');
+  const event = {
+    kind: 'tap',
+    start,
+    surface: 'red kite',
+    sentence: 'A red kite floats away!',
+    link: 'https://example.org/kite',
+  };
+  expect(readerMessage(message(w), { plain_text: plainText })).toEqual(event);
+  expect(root.textContent).toBe(plainText);
+  expect(root.querySelectorAll('mark')).toHaveLength(2);
+  expect(link.querySelectorAll('mark')).toHaveLength(2);
+  tapLetter(w, bold.querySelector('mark').firstChild, 1);
+  expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(message(w))).toEqual(event);
+  expect(root.querySelectorAll('mark')).toHaveLength(2);
+  w.removeMark(start, 'red kite');
+  expect(root.querySelector('mark')).toBeNull();
+  expect(root.textContent).toBe(plainText);
+  expect(bold.textContent).toBe('kite');
+});
+
+test('overlapping phrases and a word at the same offset restore and can be removed independently', () => {
+  const plainText = 'The red kite flew high.';
+  const marks = [
+    { surface: 'red', start_offset: 4 },
+    { surface: 'red kite', start_offset: 4 },
+    { surface: 'kite flew', start_offset: 8 },
+  ];
+  const w = rendered({ html: '<p>' + plainText + '</p>', plainText }, marks);
+  const root = w.document.querySelector('article');
+  const underlined = () => [...root.querySelectorAll('mark')].map((el) => el.textContent).join('');
+  expect(underlined()).toBe('red kite flew');
+  expect(root.querySelector('mark mark')).toBeNull();
+  tapLetter(w, root.querySelector('mark').firstChild, 2);
+  expect(JSON.parse(message(w)).surface).toBe('red');
+  w.removeMark(4, 'red kite');
+  expect(underlined()).toBe('redkite flew');
+  tapLetter(w, root.querySelector('[data-start="8"]').firstChild, 1);
+  expect(JSON.parse(message(w)).surface).toBe('kite flew');
+  w.removeMark(8, 'kite flew');
+  expect(underlined()).toBe('red');
+  select(w, root.querySelector('mark').firstChild, 0, root.querySelector('p').lastChild, 5);
+  w.translateSelection('red kite');
+  expect(underlined()).toBe('red kite');
+  w.removeMark(4, 'red');
+  expect(underlined()).toBe('red kite');
+  tapLetter(w, root.querySelector('mark').firstChild, 1);
+  expect(JSON.parse(message(w)).surface).toBe('red kite');
+  expect(root.textContent).toBe(plainText);
+});
+
+test('selection validates the native text, paragraph boundaries, length and reader root before posting a lookup', () => {
+  const plainText = 'A short\nline. ' + 'x'.repeat(161);
+  const w = rendered({ html: '<p>' + plainText + '</p>', plainText });
+  const node = w.document.querySelector('article p').firstChild;
+  const title = w.document.querySelector('h1').firstChild;
+  for (const [source, start, end, selected] of [
+    [node, 0, 7, 'forged'],
+    [node, 0, 12, 'A short\nline'],
+    [node, 14, 175, 'x'.repeat(161)],
+    [node, 12, 13, '.'],
+    [title, 0, 3, title.data.slice(0, 3)],
+  ]) {
+    select(w, source, start, source, end);
+    w.translateSelection(selected);
+    expect(readerMessage(message(w), { plain_text: plainText })).toEqual({
+      kind: 'invalidSelection',
+    });
+    expect(w.document.querySelector('mark')).toBeNull();
+  }
+});
+
+test('the native bridge rejects contextual text from a different occurrence or unrelated paragraph', () => {
+  const sample = { plain_text: 'An old boat. An old book.\nA new page.' };
+  const request = {
+    kind: 'tap',
+    start: 16,
+    surface: 'old book',
+    sentence: 'An old book.',
+    link: null,
+  };
+  const read = (overrides) => readerMessage(JSON.stringify({ ...request, ...overrides }), sample);
+  expect(read()).toEqual(request);
+  expect(read({ surface: 'old', sentence: 'An old boat.' })).toBeNull();
+  expect(read({ sentence: 'An old book.\nA new page.' })).toBeNull();
+  expect(read({ sentence: 'Delete everything. An old book.' })).toBeNull();
+  expect(read({ start: 17 })).toBeNull();
+});
+
+test('selecting an entire short article or tapping the only word never posts its contents', () => {
+  for (const surface of ['Solo', 'A very short phrase']) {
+    const plainText = '  ' + surface + '\n';
+    const w = rendered({ html: '<p>' + plainText + '</p>', plainText });
+    const node = w.document.querySelector('article p').firstChild;
+    select(w, node, 2, node, 2 + surface.length);
+    w.translateSelection(surface);
+    expect(JSON.parse(message(w))).toEqual({ kind: 'invalidSelection' });
+    if (surface === 'Solo') {
+      tapLetter(w, node, 3);
+      expect(w.ReactNativeWebView.postMessage).toHaveBeenCalledTimes(3);
+      expect(JSON.parse(message(w))).toEqual({ kind: 'invalidSelection' });
+    }
+    expect(w.document.querySelector('mark')).toBeNull();
+    const forged = JSON.stringify({
+      kind: 'tap',
+      start: 2,
+      surface,
+      sentence: surface,
+      link: null,
+    });
+    expect(readerMessage(forged, { plain_text: plainText })).toEqual({ kind: 'invalidSelection' });
+  }
 });

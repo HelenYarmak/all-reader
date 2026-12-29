@@ -8,17 +8,33 @@ import {
   listWords,
   setTypography,
   findByLink,
+  removeOccurrence,
+  updateOccurrence,
   defaultTypography,
 } from '@/core/db/articles';
 import { readSummary } from '@/core/db/queries';
 import { pastedArticle, extractedMessage, snapshotMessage } from '@/core/extractor/content';
 import { readerMessage } from '@/core/reader';
-import { demoProvider, translateTap } from '@/core/ai/demo';
+import { translateTap } from '@/core/ai/translate';
+import { createProvider, TranslationError, type TranslationProvider } from '@/core/ai/providers';
+import { saveSettings } from '@/core/ai/settings';
 import { articleUrl, sharedArticle } from '@/core/extractor/links';
 import { redirectSystemPath } from '../app/+native-intent';
 import { relocate } from '@/core/anchors';
-import { t } from '@/i18n';
+jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
+jest.mock('expo-secure-store', () => ({
+  getItemAsync: jest.fn(async () => null),
+  deleteItemAsync: jest.fn(),
+  setItemAsync: jest.fn(),
+}));
+jest.mock('@/core/ai/providers', () => ({
+  ...jest.requireActual<typeof import('@/core/ai/providers')>('@/core/ai/providers'),
+  createProvider: jest.fn(),
+}));
 jest.mock('expo-crypto', () => ({
+  CryptoDigestAlgorithm: { SHA256: 'sha256' },
+  digestStringAsync: async (algorithm: string, text: string) =>
+    process.getBuiltinModule('node:crypto').createHash(algorithm).update(text).digest('hex'),
   randomUUID: () => process.getBuiltinModule('node:crypto').randomUUID(),
 }));
 
@@ -98,10 +114,27 @@ describe('reading and vocabulary in SQLite', () => {
     sentence: 'Another red leaf landed on the grass.',
     start: body.plainText.lastIndexOf('red'),
   };
+  const provider: TranslationProvider = {
+    id: 'compatible',
+    validate: jest.fn(),
+    translate: jest.fn(),
+  };
+  const profile = {
+    provider: 'compatible' as const,
+    model: 'fake',
+    endpoint: 'http://192.168.1.10:11434/v1',
+    target: 'Spanish',
+  };
   beforeEach(async () => {
     fixture = openTestDb();
     const { db } = fixture;
     await migrate(db);
+    await saveSettings(db, profile, '');
+    jest.mocked(createProvider).mockReturnValue(provider);
+    jest
+      .mocked(provider.translate)
+      .mockReset()
+      .mockResolvedValue({ translation: 'rojo', lemma: 'red', note: 'Un color.' });
     await saveArticle(db, 'a', url, body, []);
   });
   afterEach(() => fixture.sql.close());
@@ -135,19 +168,12 @@ describe('reading and vocabulary in SQLite', () => {
   test('one provider call for simultaneous and repeated taps, one word for two occurrences', async () => {
     const { db } = fixture;
     const { article } = await readArticle(db, 'a');
-    const provider = { ...demoProvider, translate: jest.fn(demoProvider.translate) };
-    const lookup = () => translateTap(db, article, tap, false, provider);
+    const lookup = () => translateTap(db, article, tap);
     await Promise.all([lookup(), lookup()]);
-    expect((await lookup()).translation).toBe(t.demoTranslation);
+    expect((await lookup()).translation).toBe('rojo');
     expect(provider.translate).toHaveBeenCalledTimes(1);
     expect((await readArticle(db, 'a')).marks.map((m) => m.start_offset)).toEqual([tap.start]);
-    await translateTap(
-      db,
-      article,
-      { surface: 'red', sentence: 'A red leaf.', start: 2 },
-      false,
-      provider,
-    );
+    await translateTap(db, article, { surface: 'red', sentence: 'A red leaf.', start: 2 }, false);
     expect(await listWords(db)).toHaveLength(1);
     expect((await readArticle(db, 'a')).marks).toHaveLength(2);
     expect((await readSummary(db)).vocabulary).toBe(1);
@@ -155,16 +181,110 @@ describe('reading and vocabulary in SQLite', () => {
   test('failures leave a saved occurrence until explicit retry', async () => {
     const { db } = fixture;
     const { article } = await readArticle(db, 'a');
-    const provider = {
-      ...demoProvider,
-      translate: jest.fn(demoProvider.translate).mockRejectedValueOnce(new Error('offline')),
-    };
-    await expect(translateTap(db, article, tap, false, provider)).rejects.toThrow('offline');
-    expect((await translateTap(db, article, tap, false, provider)).translation).toBeNull();
+    jest.mocked(provider.translate).mockRejectedValueOnce(new TranslationError('offline'));
+    expect((await translateTap(db, article, tap)).error_code).toBe('offline');
+    expect((await translateTap(db, article, tap)).translation).toBeNull();
     expect(provider.translate).toHaveBeenCalledTimes(1);
     expect((await listWords(db))[0]?.surface).toBe('red');
-    await translateTap(db, article, tap, true, provider);
-    expect((await listWords(db))[0]?.translation).toBe(t.demoTranslation);
+    await translateTap(db, article, tap, true);
+    expect((await listWords(db))[0]?.translation).toBe('rojo');
+  });
+  test('same sentence in different articles shares a request, while edits stay with the passage', async () => {
+    const { db } = fixture;
+    const lookup = async (id: string) => {
+      if (id !== 'a') await saveArticle(db, id, null, body, []);
+      return translateTap(db, (await readArticle(db, id)).article, tap);
+    };
+    await saveArticle(db, 'b', null, body, []);
+    const first = (await readArticle(db, 'a')).article,
+      second = (await readArticle(db, 'b')).article;
+    const [one, two] = await Promise.all([
+      translateTap(db, first, tap),
+      translateTap(db, second, tap),
+    ]);
+    expect(provider.translate).toHaveBeenCalledTimes(1);
+    expect(one.id).not.toBe(two.id);
+    expect(one.word_id).toBe(two.word_id);
+    await updateOccurrence(db, one.id, {
+      translation: 'roja',
+      user_note: 'A leaf',
+      status: 'learning',
+    });
+    expect(await lookup('a')).toMatchObject({
+      translation: 'roja',
+      user_note: 'A leaf',
+      status: 'learning',
+    });
+    expect(await lookup('c')).toMatchObject({
+      translation: 'rojo',
+      user_note: null,
+      status: 'learning',
+    });
+    expect(provider.translate).toHaveBeenCalledTimes(1);
+    await removeOccurrence(db, one.id);
+    expect((await readArticle(db, 'a')).marks).toHaveLength(0);
+    expect((await listWords(db))[0]).toMatchObject({ translation: 'rojo', status: 'learning' });
+    for (const [index, patch] of [
+      { target: 'French' },
+      { model: 'other' },
+      { endpoint: 'https://ai.example.org/v1' },
+    ].entries()) {
+      await saveSettings(db, { ...profile, ...patch }, '');
+      await lookup('alternative' + index);
+    }
+    expect(provider.translate).toHaveBeenCalledTimes(4);
+    expect(await db.getAllAsync('SELECT fingerprint FROM translation_cache')).toHaveLength(4);
+  });
+  test('a phrase starting at the same offset as a word can be saved and removed independently', async () => {
+    const { db } = fixture;
+    const { article } = await readArticle(db, 'a');
+    const word = await translateTap(db, article, tap);
+    jest
+      .mocked(provider.translate)
+      .mockResolvedValueOnce({ translation: 'hoja roja', lemma: 'red leaf' });
+    const phrase = await translateTap(db, article, { ...tap, surface: 'red leaf' });
+    expect(phrase.word_id).not.toBe(word.word_id);
+    expect((await readArticle(db, 'a')).marks).toHaveLength(2);
+    await saveArticle(db, 'a', url, pastedArticle('Intro. ' + body.plainText, '')!, [], true);
+    expect((await readArticle(db, 'a')).marks.map((m) => m.start_offset)).toEqual([
+      tap.start + 7,
+      tap.start + 7,
+    ]);
+    await removeOccurrence(db, phrase.id);
+    expect((await readArticle(db, 'a')).marks).toMatchObject([{ surface: 'red' }]);
+    expect(await listWords(db)).toHaveLength(1);
+    expect(await db.getAllAsync('SELECT id FROM words')).toHaveLength(1);
+  });
+  test('a missing key preserves the word and note for manual translation or retry', async () => {
+    const { db } = fixture;
+    const { article } = await readArticle(db, 'a');
+    await db.runAsync('DELETE FROM translation_settings');
+    const saved = await translateTap(db, article, tap);
+    expect(saved).toMatchObject({ error_code: 'key', word_id: null, translation: null });
+    await updateOccurrence(db, saved.id, { user_note: 'Ask teacher' });
+    expect(await listWords(db)).toMatchObject([{ user_note: 'Ask teacher', error_code: 'key' }]);
+    await updateOccurrence(db, saved.id, { translation: 'rojo', status: 'known' });
+    expect(await translateTap(db, article, tap)).toMatchObject({
+      error_code: null,
+      user_note: 'Ask teacher',
+      translation: 'rojo',
+      status: 'known',
+    });
+    expect(provider.translate).not.toHaveBeenCalled();
+  });
+  test('single-sentence clips give context without sending the entire article', async () => {
+    const { db } = fixture;
+    const sentence = 'Red leaves fall from the trees.';
+    await saveArticle(db, 'short', null, pastedArticle(sentence, 'Autumn')!, []);
+    const { article } = await readArticle(db, 'short');
+    for (const surface of ['Red', 'trees']) {
+      await translateTap(db, article, { surface, sentence, start: sentence.indexOf(surface) });
+      const input = jest.mocked(provider.translate).mock.calls.at(-1)![0];
+      expect(input.sentence).toContain(surface);
+      expect(input.sentence.length).toBeGreaterThan(surface.length);
+      expect(JSON.stringify(input)).not.toContain(sentence);
+      expect(JSON.stringify(input)).not.toContain('Autumn');
+    }
   });
   test('re-download relocates or detaches an underline, deletion keeps the saved sentence', async () => {
     const { db } = fixture;

@@ -30,7 +30,11 @@ export default function VocabularyScreen() {
               {word.lemma ?? word.surface}
             </Text>
             <Text style={{ fontSize: 15, color: colors.accent }}>
-              {[word.translation ?? t.savedWord, word.language === 'und' ? null : word.language]
+              {[
+                word.translation ?? t.savedWord,
+                word.language === 'und' ? null : word.language,
+                word.status ? t[word.status] : null,
+              ]
                 .filter(Boolean)
                 .join(' · ')}
             </Text>

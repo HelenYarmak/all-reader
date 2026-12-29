@@ -1,8 +1,8 @@
 # All Reader
 
-A private reading app for Android and iPhone. Save an article, reopen it offline and tap a word to underline that occurrence and keep its sentence in Vocabulary. No account is required.
+All Reader saves articles on your Android phone or iPhone for offline reading. Tap a word to underline it, translate it in context and keep the sentence in Vocabulary. No All Reader account is required.
 
-**Stage 2 preview, version 0.2.1.** The word card uses a local demo provider. It shows a placeholder translation and the lowercase form of the word. Real translation, phrase selection and API settings come in Stage 3. Folder management, vocabulary search and data export are still ahead.
+**Stage 3 preview, version 0.3.0.** [Set up translations](#set-up-translations) with OpenAI, Anthropic or a compatible server. Reading and previously saved translations work offline without a key. Upgrading keeps your old underlines and sentences and removes the demo answers. Tap an old mark to translate it.
 
 ## Save your first article
 
@@ -13,6 +13,22 @@ A private reading app for Android and iPhone. Save an article, reopen it offline
 5. Close the reader, turn on airplane mode and reopen the article from Inbox. Text and successfully saved images are local. Failed or oversized images may be absent. Use **Download again** when online to retry.
 
 [Receiving shares with Expo](https://docs.expo.dev/versions/v58.0.0/sdk/sharing/) is experimental. The iPhone share extension depends on app groups, which a self-signing tool may remove. If it is missing, copy the URL into **+ Add article**. On Android, install the new APK for the share target to appear. The first preview lacked this feature.
+
+## Set up translations
+
+1. Open **Settings → AI translations**. In **Translate into**, enter a language name or code. Select **OpenAI**, **Anthropic** or **Custom**.
+2. For OpenAI or Anthropic, use **Create an API key** to open the [OpenAI dashboard](https://platform.openai.com/api-keys) or [Claude Console](https://platform.claude.com/keys/api-keys). Sign in, check API billing, create a key and copy it. Back in the app, tap **Paste** next to **API key**.
+3. Keep the suggested model or enter another model ID with structured output support. **Test** sends a short example and may incur a charge. Tap **Save settings** to apply your choices. Testing alone leaves your settings unchanged.
+4. Open an article. Tap a word. For a phrase, long-press the text, select up to 160 characters in one paragraph and choose **Translate**. The card shows the translation, base form and a short explanation. A new lookup shares the selection and surrounding sentence with your provider. See [Privacy](PRIVACY.md#translation-requests).
+5. Tap the underline to reopen the saved answer without a request. **Edit** lets you correct this translation or add a personal note. **Copy** copies the translation. Choose **New**, **Learning** or **Known** to set the word’s status across passages. **Remove** deletes just this occurrence and its underline.
+
+If translation fails, the underline and sentence stay saved. Check the message, fix the settings or connection, then tap **Try again**. You can also use **Edit** to enter a translation yourself. Changing the language or model leaves existing answers intact.
+
+### Use a local server
+
+Choose **Custom** for an [OpenAI-compatible server](https://docs.ollama.com/api/openai-compatibility) that supports Chat Completions with JSON Schema. Enter its **API base URL**, for example `http://192.168.1.20:11434/v1`, and an installed model such as `gemma3:4b`. Leave the key blank if the server accepts anonymous requests.
+
+Use the computer’s address on your network. On your phone, `localhost` points to the phone itself. [Ollama listens on the computer’s loopback address by default](https://docs.ollama.com/faq#how-can-i-expose-ollama-on-my-network). Restrict access to trusted devices and allow local network access on the phone if prompted. Prefer HTTPS. HTTP exposes the text and any key to others on the network, and some devices block it.
 
 ## Screenshots
 
@@ -37,11 +53,17 @@ For an owner-only draft preview, sign in to GitHub and download `all-reader-loca
 
 ## Translation costs and keys
 
-**This preview makes no translation requests.** There is no need to buy credits or create a key yet. The planned integration will accept keys created in the [OpenAI dashboard](https://platform.openai.com/api-keys) or [Claude Console](https://platform.claude.com/keys/api-keys), plus a compatible custom endpoint.
+[ChatGPT](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform) and [Claude](https://support.claude.com/en/articles/9876003-why-is-claude-api-usage-billed-separately-from-my-paid-claude-plan) subscriptions do not replace API keys. Usage is billed separately. Some plans include credits.
 
-A [ChatGPT subscription](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform) or [Claude plan](https://support.claude.com/en/articles/9876003-why-is-claude-api-usage-billed-separately-from-my-paid-claude-plan) does not replace API credentials. API usage is billed separately. Some plans include credits. For a rough illustration, at [Claude Haiku 4.5 rates](https://platform.claude.com/docs/en/about-claude/pricing) of $1 per million input tokens and $5 per million output tokens, 1,000 lookups with 250 input and 50 output tokens each would cost about $0.50. Actual token counts, provider rates and retries vary.
+At standard rates for short requests, [OpenAI `gpt-6-luna`](https://developers.openai.com/api/docs/models/gpt-6-luna) and [Anthropic `claude-haiku-5-5`](https://platform.claude.com/docs/en/about-claude/pricing) each cost $0.10 per million input tokens and $0.50 per million output tokens. These are the default models. For example, **1,000 lookups would cost about $0.10** at 500 input and 100 output tokens each. Actual costs depend on token counts, tests, retries and current rates.
 
-Enter API keys only inside the app when key entry is available. Keep them out of source, build settings and bug reports. Clearing the system clipboard can leave copies in keyboard history, including Gboard and Samsung Keyboard. Check that history separately.
+Enter keys only in the app. Keep them out of source, build settings and bug reports. The app stores them using the device’s secure storage. **Remove key** deletes the local copy. Revoke a compromised key with the provider.
+
+If you use the app’s **Paste** button, the app tries to clear the system clipboard after saving. It leaves other clipboard content untouched. If you pasted through the system menu, tap **Clear clipboard** after saving. **Gboard, Samsung Keyboard and other keyboards may retain the key in their clipboard history.** Check and clear that history separately.
+
+## Preview limitations
+
+AI translations can be wrong. Some models and custom servers lack the required structured output support. Translating an entire article in one request is blocked, even for short clippings. Folder management, vocabulary search and data export are unavailable in this preview.
 
 ## Development
 

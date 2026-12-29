@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react';
+import { activeSettings, type Settings } from '@/core/ai/settings';
+import { useWorkspace } from '@/features/Workspace';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { expo as app } from '../../../app.json';
 import type { Theme } from '@/core/db/queries';
@@ -79,7 +82,20 @@ function ThemeOption({ value }: { value: Theme }) {
 }
 
 export default function SettingsScreen() {
-  const { colors } = useReader();
+  const { colors, db, revision } = useReader();
+  const { configure } = useWorkspace();
+  const [profile, setProfile] = useState<Settings | null>(null);
+  useEffect(() => {
+    let stopped = false;
+    activeSettings(db)
+      .then((value) => {
+        if (!stopped) setProfile(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      stopped = true;
+    };
+  }, [db, revision]);
   const info = [
     [t.storage, t.storageValue],
     [t.version, app.version],
@@ -87,6 +103,35 @@ export default function SettingsScreen() {
   ];
   return (
     <Page title={t.settings}>
+      <Pressable
+        onPress={configure}
+        accessibilityRole="button"
+        accessibilityLabel={t.configureAI}
+        style={({ pressed }) => ({
+          padding: 18,
+          marginBottom: 20,
+          backgroundColor: colors.surface,
+          borderRadius: 18,
+          opacity: pressed ? 0.65 : 1,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 12,
+        })}
+      >
+        <View style={{ flex: 1, gap: 6 }}>
+          <Text style={{ fontWeight: '600', color: colors.title, fontSize: 19 }}>
+            {t.translationTitle}
+          </Text>
+          <Text style={{ fontSize: 15, lineHeight: 21, color: colors.muted }}>
+            {profile
+              ? t.settingsReady
+                  .replace('{provider}', t[profile.provider])
+                  .replace('{target}', profile.target)
+              : t.translationSetup}
+          </Text>
+        </View>
+        <Text style={{ fontSize: 28, color: colors.accent }}>›</Text>
+      </Pressable>
       <Text accessibilityRole="header" style={[styles.heading, { color: colors.title }]}>
         {t.appearance}
       </Text>

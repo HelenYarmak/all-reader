@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useState, type PropsWithChildren } from 'react';
+import { TranslationSettings } from './settings/TranslationSettings';
 import { Modal } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useReader } from '@/ui/AppState';
@@ -13,6 +14,7 @@ type Screen =
 const Workspace = createContext<{
   open: (id: string, jump?: number) => void;
   add: () => void;
+  configure: () => void;
 } | null>(null);
 export function useWorkspace() {
   const context = useContext(Workspace);
@@ -23,7 +25,16 @@ export function useWorkspace() {
 export function WorkspaceProvider({ children }: PropsWithChildren) {
   const { colors, refresh } = useReader();
   const [screen, setScreen] = useState<Screen | null>(null);
-  const accept = useCallback((input: Incoming) => setScreen({ type: 'add', input }), []);
+  const [configuring, setConfiguring] = useState(false);
+  const accept = useCallback((input: Incoming) => {
+    setConfiguring(false);
+    setScreen({ type: 'add', input });
+  }, []);
+  const configure = () => setConfiguring(true);
+  const finishSettings = () => {
+    setConfiguring(false);
+    void refresh().catch(() => undefined);
+  };
   useShares(accept);
   const close = () => {
     setScreen(null);
@@ -34,35 +45,38 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
   const replace = (id: string, url: string) =>
     setScreen({ type: 'add', input: { mode: 'link', auto: true, value: url }, replaceId: id });
   return (
-    <Workspace.Provider value={{ add, open }}>
+    <Workspace.Provider value={{ add, open, configure }}>
       {children}
-      {screen && (
+      {(screen || configuring) && (
         <Modal
           visible
           animationType="slide"
-          onRequestClose={close}
+          onRequestClose={configuring ? finishSettings : close}
           statusBarTranslucent
           navigationBarTranslucent
         >
           <SafeAreaProvider>
             <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
-              {screen.type === 'add' ? (
-                <AddArticle
-                  key={screen.input.value.slice(0, 4096)}
-                  input={screen.input}
-                  replaceId={screen.replaceId}
-                  close={close}
-                  open={open}
-                />
-              ) : (
-                <ReaderScreen
-                  key={screen.id}
-                  id={screen.id}
-                  jump={screen.jump}
-                  close={close}
-                  replace={replace}
-                />
-              )}
+              {screen &&
+                (screen.type === 'add' ? (
+                  <AddArticle
+                    key={screen.input.value.slice(0, 4096)}
+                    input={screen.input}
+                    replaceId={screen.replaceId}
+                    close={close}
+                    open={open}
+                  />
+                ) : (
+                  <ReaderScreen
+                    key={screen.id}
+                    id={screen.id}
+                    jump={screen.jump}
+                    close={close}
+                    replace={replace}
+                    configure={configure}
+                  />
+                ))}
+              {configuring && <TranslationSettings close={finishSettings} />}
             </SafeAreaView>
           </SafeAreaProvider>
         </Modal>

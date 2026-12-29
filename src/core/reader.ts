@@ -11,12 +11,14 @@ export type Tap = { start: number; surface: string; sentence: string; link: stri
 export type ReaderEvent =
   | ({ kind: 'tap' } & Tap)
   | { kind: 'ready' }
+  | { kind: 'invalidSelection' }
   | { kind: 'bar'; show: boolean; progress: number }
   | { kind: 'position'; offset: number; progress: number };
 export function readerMessage(data: string, article: Article): ReaderEvent | null {
   const msg = jsonMessage(data, 12000);
   if (!msg) return null;
   const { kind, start, surface, sentence, link, progress, offset, show } = msg;
+  if (kind === 'invalidSelection') return { kind };
   if (kind === 'ready' && msg.length === article.plain_text.length) return { kind };
   if (
     kind === 'tap' &&
@@ -26,12 +28,19 @@ export function readerMessage(data: string, article: Article): ReaderEvent | nul
     typeof surface === 'string' &&
     surface.length > 0 &&
     surface.length <= 160 &&
+    surface === surface.trim() &&
     article.plain_text.startsWith(surface, start) &&
     typeof sentence === 'string' &&
     sentence.length <= 1000 &&
+    !/[\r\n\u2028\u2029]/.test(sentence) &&
     sentence.includes(surface) &&
     (link === null || typeof link === 'string')
   ) {
+    // Never trust a WebView-supplied context unless it encloses this exact
+    // occurrence in the stored text (the same phrase can occur many times).
+    if (surface === article.plain_text.trim()) return { kind: 'invalidSelection' };
+    const from = article.plain_text.lastIndexOf(sentence, start);
+    if (from < 0 || from + sentence.length < start + surface.length) return null;
     return { kind, start, surface, sentence, link: link ? articleUrl(link, false) : null };
   }
   if (typeof progress !== 'number' || !(progress >= 0 && progress <= 1)) return null;

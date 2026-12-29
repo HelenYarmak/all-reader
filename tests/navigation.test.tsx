@@ -125,7 +125,7 @@ test('a browser share enters the importer, waits at a prompt and opens the saved
     sentence: 'Some words.',
     link: null,
   });
-  expect(await screen.findByText(t.demoExplanation)).toBeTruthy();
+  expect(await screen.findByText(t.configureAI)).toBeTruthy();
   await fireEvent.press(screen.getByText(t.close));
   expect(await screen.findByText('My test story')).toBeTruthy();
   await fireEvent.press(screen.getByText(t.add));

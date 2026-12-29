@@ -1,14 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { WebView } from 'react-native-webview';
-import { translateTap } from '@/core/ai/demo';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  readArticle,
-  savePosition,
-  setTypography,
-  type Occurrence,
-  type Typography,
-} from '@/core/db/articles';
+  ActivityIndicator,
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { setStringAsync } from 'expo-clipboard';
+import { WebView } from 'react-native-webview';
+import { translateTap } from '@/core/ai/translate';
+import { readArticle, savePosition, setTypography, type Typography } from '@/core/db/articles';
 import { pictureData, removeImages } from '@/core/extractor/images';
 import { literal } from '@/core/extractor/offline';
 import { domain, readerDocument, readerMessage, type Saved, type Tap } from '@/core/reader';
@@ -18,14 +22,23 @@ import { serif } from '@/ui/theme';
 import { isolatedWeb } from '@/ui/web';
 import { t } from '@/i18n';
 import { browse, Options } from './Options';
+import { WordCard, type WordPanel } from './WordCard';
+
+// Both mobile WebViews replace the standard selection menu when custom
+// items are supplied. Keep copying available alongside Translate.
+const selectionMenu = [
+  { key: 'translate', label: t.translate },
+  { key: 'copy', label: t.copy },
+];
 
 type Props = {
   id: string;
   jump?: number;
   close: () => void;
+  configure: () => void;
   replace: (id: string, url: string) => void;
 };
-type Panel = 'font' | 'more' | { tap: Tap; entry?: Occurrence; failed?: boolean } | null;
+type Panel = 'font' | 'more' | WordPanel | null;
 export function ReaderScreen(props: Props) {
   const { db, colors } = useReader();
   const [item, setItem] = useState<Saved>();
@@ -73,6 +86,7 @@ function ArticleView({
   id,
   jump,
   close,
+  configure,
   replace,
   failed,
 }: Props & { item: Saved; failed: () => void }) {
@@ -124,22 +138,22 @@ function ArticleView({
     setStyle(next);
     setTypography(db, next).catch(() => setWarning(t.saveHelp));
   }
-  function dismiss() {
+  const dismiss = useCallback(() => {
     ticket.current++;
     setPanel(null);
     setShow(true);
-  }
+  }, []);
   function lookup(tap: Tap, retry = false) {
     const n = ++ticket.current;
-    setPanel({ tap });
+    setPanel({ tap, request: n });
     setShow(true);
     translateTap(db, article, tap, retry)
       .then(
         (entry) => {
-          if (n === ticket.current) setPanel({ tap, entry, failed: !entry.translation });
+          if (n === ticket.current) setPanel({ tap, entry, request: n });
         },
         () => {
-          if (n === ticket.current) setPanel({ tap, failed: true });
+          if (n === ticket.current) setPanel({ tap, failed: true, request: n });
         },
       )
       .finally(() => refresh().catch(() => undefined));
@@ -168,7 +182,10 @@ function ArticleView({
   }
   const message = [styles.message, { color: colors.muted }];
   return (
-    <View style={{ flex: 1 }}>
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
       <View style={{ height: 3, backgroundColor: colors.stroke }}>
         <View
           style={{
@@ -205,6 +222,19 @@ function ArticleView({
         style={{ backgroundColor: colors.background }}
         source={source}
         ref={web}
+        menuItems={selectionMenu}
+        onCustomMenuSelection={async ({ nativeEvent }) => {
+          const { selectedText, key } = nativeEvent;
+          if (typeof selectedText !== 'string') return;
+          if (key === 'copy' && selectedText) {
+            if (!(await setStringAsync(selectedText).catch(() => false))) Alert.alert(t.copyFailed);
+          } else if (key === 'translate') {
+            if (selectedText.trim().length > 160) return Alert.alert(t.selectionHelp);
+            web.current?.injectJavaScript(
+              'window.translateSelection(' + literal(selectedText) + ');true;',
+            );
+          }
+        }}
         onError={failed}
         onRenderProcessGone={failed}
         onContentProcessDidTerminate={failed}
@@ -217,6 +247,10 @@ function ArticleView({
                 () => setWarning(t.positionError),
               );
             setReady(true);
+            return;
+          }
+          if (event.kind === 'invalidSelection') {
+            Alert.alert(t.selectionHelp);
             return;
           }
           if (event.kind === 'tap') {
@@ -243,23 +277,40 @@ function ArticleView({
       {!panel && show && !item.marks.length && (
         <Text style={[message, { textAlign: 'center', padding: 10 }]}>{t.hint}</Text>
       )}
-      {panel && (
+      {word && (
+        <WordCard
+          key={word.request}
+          word={word}
+          dismiss={dismiss}
+          configure={configure}
+          retry={() => lookup(word.tap, true)}
+          reveal={() =>
+            web.current?.injectJavaScript(
+              'requestAnimationFrame(()=>window.revealWord(' + word.tap.start + '));true;',
+            )
+          }
+          changed={(entry) => {
+            if (ticket.current === word.request) setPanel({ ...word, entry });
+          }}
+          removed={() => {
+            web.current?.injectJavaScript(
+              'window.removeMark(' + word.tap.start + ',' + literal(word.tap.surface) + ');true;',
+            );
+            if (ticket.current === word.request) dismiss();
+          }}
+        />
+      )}
+      {(panel === 'font' || panel === 'more') && (
         <ScrollView
           style={[styles.sheet, { backgroundColor: colors.surface, borderColor: colors.stroke }]}
           contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 10, gap: 8 }}
-          onContentSizeChange={() => {
-            if (word)
-              web.current?.injectJavaScript(
-                'requestAnimationFrame(()=>window.revealWord(' + word.tap.start + '));true;',
-              );
-          }}
         >
           <View style={styles.row}>
             <Text
               selectable
               style={{ fontFamily: serif, fontSize: 25, color: colors.title, flex: 1 }}
             >
-              {word?.tap.surface ?? (panel === 'font' ? t.font : t.more)}
+              {panel === 'font' ? t.font : t.more}
             </Text>
             <Action label="✕" hint={t.close} onPress={dismiss} />
           </View>
@@ -275,34 +326,9 @@ function ArticleView({
               <Action label={t.delete} onPress={confirmDelete} />
             </>
           )}
-          {word && (
-            <>
-              {word.failed ? (
-                <>
-                  <Text style={message}>{t.tapError}</Text>
-                  <Action label={t.retry} onPress={() => lookup(word.tap, true)} />
-                </>
-              ) : word.entry ? (
-                <>
-                  <Text style={{ color: colors.accent, fontSize: 17, fontWeight: '600' }}>
-                    {word.entry.translation} · {word.entry.lemma}
-                  </Text>
-                  <Text style={message}>{word.entry.note}</Text>
-                </>
-              ) : (
-                <ActivityIndicator color={colors.accent} />
-              )}
-              <Text selectable style={[message, { color: colors.title }]}>
-                {word.tap.sentence}
-              </Text>
-              {word.tap.link && (
-                <Action label={t.openLink} onPress={() => browse(word.tap.link!)} />
-              )}
-            </>
-          )}
         </ScrollView>
       )}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 const styles = StyleSheet.create({

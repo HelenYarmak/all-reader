@@ -1,4 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
+import type { ErrorCode, TranslationResult } from '@/core/ai/providers';
+import { randomUUID } from 'expo-crypto';
 import type { ArticleBody } from '@/core/extractor/content';
 import { relocate } from '@/core/anchors';
 import type { Folder } from './queries';
@@ -36,6 +38,10 @@ export type Occurrence = Anchor & {
   sentence: string;
   translation: string | null;
   word_id: string | null;
+  user_note: string | null;
+  target_language: string | null;
+  error_code: ErrorCode | null;
+  status: 'new' | 'learning' | 'known' | null;
   note: string | null;
   lemma: string | null;
   language: string | null;
@@ -155,11 +161,13 @@ export async function saveArticle(
       if (result.changes !== 1) throw new Error('Article removed');
       await db.runAsync('UPDATE occurrences SET start_offset=NULL WHERE article_id=?', id);
       await db.runAsync('DELETE FROM images WHERE article_id=?', id);
-      const used = new Set<number>();
+      const used = new Set<string>();
       for (const anchor of old) {
         const next = relocate(body.plainText, anchor);
-        if (next === null || used.has(next)) continue;
-        used.add(next);
+        if (next === null) continue;
+        const place = next + ':' + anchor.surface;
+        if (used.has(place)) continue;
+        used.add(place);
         await db.runAsync(
           'UPDATE occurrences SET start_offset=?,before_text=?,after_text=? WHERE id=?',
           next,
@@ -189,63 +197,152 @@ export async function saveArticle(
 }
 
 const joined =
-  'SELECT o.*,w.lemma,w.language FROM occurrences o LEFT JOIN words w ON w.id=o.word_id';
+  'SELECT o.*,w.lemma,w.language,w.status FROM occurrences o LEFT JOIN words w ON w.id=o.word_id';
 export function listWords(db: SQLiteDatabase) {
   return db.getAllAsync<Occurrence>(`${joined} WHERE o.id IN
  (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY coalesce(word_id,id) ORDER BY created_at DESC,rowid DESC) AS rank FROM occurrences) WHERE rank=1)
  ORDER BY o.created_at DESC`);
 }
-export function occurrenceAt(db: SQLiteDatabase, articleId: string, start: number) {
+export function occurrenceAt(
+  db: SQLiteDatabase,
+  articleId: string,
+  start: number,
+  surface: string,
+) {
   return db.getFirstAsync<Occurrence>(
-    `${joined} WHERE article_id=? AND start_offset=?`,
+    joined + ' WHERE article_id=? AND start_offset=? AND surface=?',
     articleId,
     start,
+    surface,
   );
+}
+async function occurrenceById(db: SQLiteDatabase, id: string) {
+  const row = await db.getFirstAsync<Occurrence>(joined + ' WHERE o.id=?', id);
+  if (!row) throw new Error('Missing occurrence');
+  return row;
 }
 export async function rememberTap(
   db: SQLiteDatabase,
   article: Article,
   tap: { start: number; surface: string; sentence: string },
-  id: string,
 ) {
   const { start, surface, sentence } = tap;
-  await db.runAsync(
-    `INSERT INTO occurrences(id,article_id,surface,sentence,start_offset,before_text,after_text,created_at)
- VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(article_id,start_offset) DO NOTHING`,
-    id,
-    article.id,
-    surface,
-    sentence,
-    start,
-    article.plain_text.slice(Math.max(0, start - 32), start),
-    article.plain_text.slice(start + surface.length, start + surface.length + 32),
-    Date.now(),
-  );
-  const saved = await occurrenceAt(db, article.id, start);
+  await writeTransaction(db, async () => {
+    await db.runAsync(
+      `INSERT INTO occurrences(id,article_id,surface,sentence,start_offset,before_text,after_text,created_at)
+  VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(article_id,start_offset,surface) DO NOTHING`,
+      randomUUID(),
+      article.id,
+      surface,
+      sentence,
+      start,
+      article.plain_text.slice(Math.max(0, start - 32), start),
+      article.plain_text.slice(start + surface.length, start + surface.length + 32),
+      Date.now(),
+    );
+  });
+  const saved = await occurrenceAt(db, article.id, start, surface);
   if (!saved) throw new Error('Missing occurrence');
   return saved;
+}
+async function wordFor(db: SQLiteDatabase, lemma: string, language: string) {
+  await db.runAsync(
+    'INSERT INTO words(id,lemma,language) VALUES (?,?,?) ON CONFLICT(lemma,language) DO NOTHING',
+    randomUUID(),
+    lemma,
+    language,
+  );
+  const word = await db.getFirstAsync<{ id: string }>(
+    'SELECT id FROM words WHERE lemma=? AND language=?',
+    lemma,
+    language,
+  );
+  if (!word) throw new Error('Missing word');
+  return word.id;
 }
 export async function finishTap(
   db: SQLiteDatabase,
   id: string,
-  wordId: string,
   language: string,
-  result: { lemma: string; translation: string; note?: string },
+  target: string,
+  result: TranslationResult,
 ) {
   await writeTransaction(db, async () => {
+    const saved = await occurrenceById(db, id);
+    if (saved.translation) return;
+    const wordId = await wordFor(db, result.lemma.normalize('NFC'), language);
     await db.runAsync(
-      'INSERT INTO words(id,lemma,language) VALUES (?,?,?) ON CONFLICT(lemma,language) DO NOTHING',
+      'UPDATE occurrences SET word_id=?,translation=?,note=?,target_language=?,error_code=NULL WHERE id=?',
       wordId,
-      result.lemma,
-      language,
-    );
-    await db.runAsync(
-      `UPDATE occurrences SET word_id=(SELECT id FROM words WHERE lemma=? AND language=?),translation=?,note=?,target_language='demo' WHERE id=?`,
-      result.lemma,
-      language,
       result.translation,
       result.note ?? null,
+      target,
       id,
     );
+  });
+  return occurrenceById(db, id);
+}
+export async function failTap(db: SQLiteDatabase, id: string, code: ErrorCode) {
+  await writeTransaction(db, async () => {
+    await db.runAsync(
+      'UPDATE occurrences SET error_code=? WHERE id=? AND translation IS NULL',
+      code,
+      id,
+    );
+  });
+  return occurrenceById(db, id);
+}
+export async function updateOccurrence(
+  db: SQLiteDatabase,
+  id: string,
+  changes: { translation?: string; user_note?: string; status?: NonNullable<Occurrence['status']> },
+) {
+  await writeTransaction(db, async () => {
+    const entry = await occurrenceById(db, id);
+    let wordId = entry.word_id;
+    if (changes.translation !== undefined) {
+      const text = changes.translation.trim();
+      if (!text || text.length > 500) throw new Error('Invalid translation');
+      if (!wordId) {
+        const row = await db.getFirstAsync<{ language: string | null }>(
+          'SELECT language FROM articles WHERE id=?',
+          entry.article_id,
+        );
+        wordId = await wordFor(
+          db,
+          entry.surface.normalize('NFC').toLowerCase(),
+          row?.language || 'und',
+        );
+      }
+      await db.runAsync(
+        'UPDATE occurrences SET translation=?,word_id=?,error_code=NULL WHERE id=?',
+        text,
+        wordId,
+        id,
+      );
+    }
+    if (changes.user_note !== undefined) {
+      if (changes.user_note.length > 1000) throw new Error('Invalid note');
+      await db.runAsync(
+        'UPDATE occurrences SET user_note=? WHERE id=?',
+        changes.user_note.trim() || null,
+        id,
+      );
+    }
+    if (changes.status && wordId)
+      await db.runAsync('UPDATE words SET status=? WHERE id=?', changes.status, wordId);
+  });
+  return occurrenceById(db, id);
+}
+export async function removeOccurrence(db: SQLiteDatabase, id: string) {
+  await writeTransaction(db, async () => {
+    const entry = await occurrenceById(db, id);
+    await db.runAsync('DELETE FROM occurrences WHERE id=?', id);
+    if (entry.word_id)
+      await db.runAsync(
+        'DELETE FROM words WHERE id=? AND NOT EXISTS(SELECT 1 FROM occurrences WHERE word_id=?)',
+        entry.word_id,
+        entry.word_id,
+      );
   });
 }

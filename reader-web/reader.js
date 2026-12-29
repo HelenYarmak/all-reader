@@ -48,23 +48,43 @@ function wordAt(text, index, language) {
     }
   }
   if (first === undefined || last - first > 160) return null;
-  const surface = line.slice(first, last);
-  let sentence = segmentAt(line, at, language, 'sentence')?.segment;
-  if (!sentence || !sentence.includes(surface)) {
+  return contextFor(text, left + first, line.slice(first, last), language);
+}
+
+// Use identical context rules for taps and system selections. Only a short
+// window from this paragraph is inspected, even for an article-sized DOM.
+function contextFor(text, start, surface, language) {
+  const prior = text
+    .slice(Math.max(0, start - 1000), start)
+    .split(/[\r\n\u2028\u2029]/)
+    .pop();
+  const after = text
+    .slice(start + surface.length, start + surface.length + 1000)
+    .split(/[\r\n\u2028\u2029]/)[0];
+  const line = prior + surface + after;
+  const first = prior.length;
+  const last = first + surface.length;
+  const part = segmentAt(line, first, language, 'sentence');
+  let sentence;
+  if (part) {
+    // When the user selects across a sentence boundary, don't expand further.
+    sentence = part.index + part.segment.length < last ? surface : part.segment;
+  } else {
     const end = /[.!?。！？؟]+["”’)]*(?:\s+|$)|[。！？؟]/gu;
-    let from = 0,
-      to = line.length;
+    let from = 0;
     for (const match of line.matchAll(end)) {
-      if (match.index >= last) {
-        to = match.index + match[0].length;
+      const to = match.index + match[0].length;
+      if (to <= first) {
+        from = to;
+      } else {
+        sentence = to < last ? surface : line.slice(from, to);
         break;
       }
-      if (match.index < first) from = match.index + match[0].length;
     }
-    sentence = line.slice(from, to);
+    sentence ??= line.slice(from);
   }
   if (sentence.length > 1000) sentence = line.slice(Math.max(0, first - 380), last + 380);
-  return { start: left + first, surface, sentence: sentence.trim() };
+  return { start, surface, sentence: sentence.trim() };
 }
 
 // The native side invokes this once, in the standalone offline document.
@@ -150,6 +170,7 @@ function startReader(data) {
     root.style.whiteSpace = 'pre-wrap';
   }
   const text = root.textContent;
+  const fullText = text.trim();
   function nodes() {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const items = [];
@@ -161,19 +182,22 @@ function startReader(data) {
     }
     return items;
   }
-  function underline(marks) {
+  // A word and a phrase can share the same starting character. Keep the
+  // occurrences independent, and paint only the union of their underlines.
+  const keyOf = (start, surface) => start + ':' + surface.length;
+  const marks = new Map();
+  function paint(spans) {
+    if (!spans.length) return;
     const items = nodes();
     // Work backwards so splitting a node never shifts earlier offsets.
     let i = items.length - 1;
-    for (let m = marks.length - 1; m >= 0; m--) {
-      const { start, surface } = marks[m];
-      if (!text.startsWith(surface, start)) continue;
-      const end = start + surface.length;
+    for (let m = spans.length - 1; m >= 0; m--) {
+      const { start, end } = spans[m];
       while (i >= 0 && items[i].offset >= end) i--;
       for (let j = i; j >= 0; j--) {
         const { node, offset } = items[j];
         if (offset + node.length <= start) break;
-        if (!node.length || node.parentElement.closest('mark')) continue;
+        if (!node.length) continue;
         const range = document.createRange();
         range.setStart(node, Math.max(0, start - offset));
         range.setEnd(node, Math.min(node.length, end - offset));
@@ -183,7 +207,51 @@ function startReader(data) {
       }
     }
   }
-  underline(data.marks);
+  function repaint() {
+    for (const el of root.querySelectorAll('mark')) el.replaceWith(...el.childNodes);
+    root.normalize();
+    // Split partially overlapping spans at each start so every saved offset
+    // remains addressable for revealWord, including after a restart.
+    const spans = [];
+    for (const { start, surface } of [...marks.values()].sort((a, b) => a.start - b.start)) {
+      const prev = spans[spans.length - 1];
+      let end = start + surface.length;
+      if (prev && prev.end > start) {
+        end = Math.max(end, prev.end);
+        if (prev.start === start) spans.pop();
+        else prev.end = start;
+      }
+      spans.push({ start, end });
+    }
+    paint(spans);
+  }
+  for (const { start, surface } of data.marks) {
+    if (surface && text.startsWith(surface, start))
+      marks.set(keyOf(start, surface), { start, surface });
+  }
+  repaint();
+  window.removeMark = (start, surface) => {
+    const key = keyOf(start, surface);
+    if (marks.get(key)?.surface === surface) {
+      marks.delete(key);
+      repaint();
+    }
+  };
+  function lookup(tap, link) {
+    const { start, surface } = tap;
+    if (surface === fullText) return post({ kind: 'invalidSelection' });
+    const key = keyOf(start, surface);
+    if (!marks.has(key)) {
+      const end = start + surface.length;
+      const overlaps = [...marks.values()].some(
+        (mark) => mark.start < end && mark.start + mark.surface.length > start,
+      );
+      marks.set(key, { start, surface });
+      if (overlaps) repaint();
+      else paint([{ start, end }]);
+    }
+    post({ kind: 'tap', ...tap, link });
+  }
   window.readerStyle = (style, colors) => {
     for (const [key, value] of Object.entries(colors)) page.style.setProperty('--' + key, value);
     page.style.fontSize = style.font_size + 'px';
@@ -229,6 +297,48 @@ function startReader(data) {
       img.src = source;
     }
   };
+  // Android may finish its ActionMode before the injected menu callback
+  // arrives. Save the DOM range, not just its text, to disambiguate repeats.
+  let lastRange;
+  function selectedRange() {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount !== 1 || selection.isCollapsed) return null;
+    const range = selection.getRangeAt(0);
+    return root.contains(range.commonAncestorContainer) ? range : null;
+  }
+  document.addEventListener('selectionchange', () => {
+    const range = selectedRange();
+    if (range) lastRange = range.cloneRange();
+    else if (!window.getSelection()?.isCollapsed) lastRange = null;
+  });
+  const comparable = (value) => value.trim().replace(/\s+/g, ' ');
+  window.translateSelection = (selectedText) => {
+    const range = selectedRange() ?? lastRange;
+    lastRange = null;
+    const invalid = () => post({ kind: 'invalidSelection' });
+    if (!range || !root.contains(range.commonAncestorContainer) || typeof selectedText !== 'string')
+      return invalid();
+    const raw = range.toString();
+    const surface = raw.trim();
+    if (
+      !surface ||
+      surface.length > 160 ||
+      /[\r\n\u2028\u2029]/.test(surface) ||
+      !/[\p{Letter}\p{Number}]/u.test(surface) ||
+      comparable(surface) !== comparable(selectedText)
+    )
+      return invalid();
+    const prefix = document.createRange();
+    prefix.setStart(root, 0);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    const start = prefix.toString().length + raw.indexOf(surface);
+    if (!text.startsWith(surface, start)) return invalid();
+    const parent = range.commonAncestorContainer;
+    const el = parent.nodeType === Node.ELEMENT_NODE ? parent : parent.parentElement;
+    const link = el.closest('a')?.getAttribute('href') || null;
+    window.getSelection()?.removeAllRanges();
+    lookup(contextFor(text, start, surface, data.language), link);
+  };
   root.addEventListener('click', (e) => e.preventDefault());
   function point(x, y) {
     const pos = document.caretPositionFromPoint?.(x, y);
@@ -250,11 +360,21 @@ function startReader(data) {
         continue;
       range.setStart(root, 0);
       range.setEnd(node, i);
-      const word = wordAt(text, range.toString().length, data.language);
+      const index = range.toString().length;
+      const word = wordAt(text, index, data.language);
       if (!word) return;
       const link = node.parentElement.closest('a')?.getAttribute('href') || null;
-      underline([word]);
-      post({ kind: 'tap', ...word, link });
+      // For overlap prefer the most specific saved span at the tapped letter.
+      let saved;
+      for (const mark of marks.values()) {
+        if (
+          mark.start <= index &&
+          index < mark.start + mark.surface.length &&
+          (!saved || mark.surface.length < saved.surface.length)
+        )
+          saved = mark;
+      }
+      lookup(saved ? contextFor(text, saved.start, saved.surface, data.language) : word, link);
       return;
     }
   }
@@ -266,6 +386,7 @@ function startReader(data) {
     'touchstart',
     (e) => {
       interacted = true;
+      if (window.getSelection()?.isCollapsed) lastRange = null;
       const t = e.touches[0];
       start =
         e.touches.length === 1 && root.contains(e.target) && !e.target.closest('img')
