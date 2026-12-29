@@ -16,3 +16,4 @@ expo-env.d.ts
 .signing/
 local.properties
 *.pfx
+src/web-sources.json

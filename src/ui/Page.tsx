@@ -1,13 +1,13 @@
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { expo as app } from '../../app.json';
 import { useReader } from './AppState';
 import { serif } from './theme';
 
-type Props = PropsWithChildren<{ title: string; count?: number }>;
+type Props = PropsWithChildren<{ title: string; count?: number; action?: ReactNode }>;
 
-export function Page({ title, count, children }: Props) {
+export function Page({ title, count, children, action }: Props) {
   const { colors } = useReader();
   return (
     <SafeAreaView
@@ -19,13 +19,16 @@ export function Page({ title, count, children }: Props) {
           <Image accessible={false} source={require('../../assets/mark.png')} style={styles.mark} />
           <Text style={[styles.name, { color: colors.muted }]}>{app.name}</Text>
         </View>
-        <View style={styles.row} accessible accessibilityRole="header">
-          <Text style={[styles.title, { color: colors.title }]}>{title}</Text>
+        <View style={styles.row}>
+          <Text accessibilityRole="header" style={[styles.title, { color: colors.title }]}>
+            {title}
+          </Text>
           {count !== undefined && (
             <View style={[styles.badge, { backgroundColor: colors.selected }]}>
               <Text style={[styles.count, { color: colors.accent }]}>{count.toLocaleString()}</Text>
             </View>
           )}
+          {action && <View style={{ marginLeft: 'auto' }}>{action}</View>}
         </View>
         {children}
       </ScrollView>

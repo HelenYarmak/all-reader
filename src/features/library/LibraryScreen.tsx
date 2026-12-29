@@ -1,5 +1,14 @@
-import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import type { SQLiteDatabase } from 'expo-sqlite';
+import { expo as app } from '../../../app.json';
+import { listArticles } from '@/core/db/articles';
+import { localUri } from '@/core/extractor/images';
+import { domain, timeLabel } from '@/core/reader';
+import { Rows } from '@/ui/Rows';
+import { Action } from '@/ui/Action';
+import { serif } from '@/ui/theme';
+import { useWorkspace } from '../Workspace';
+import { useCallback, useState } from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { folders, type Folder } from '@/core/db/queries';
 import { t } from '@/i18n';
 import { useReader } from '@/ui/AppState';
@@ -8,8 +17,14 @@ import { EmptyState, Page } from '@/ui/Page';
 export default function LibraryScreen() {
   const { summary, colors } = useReader();
   const [folder, setFolder] = useState<Folder>('inbox');
+  const { open, add } = useWorkspace();
+  const load = useCallback((db: SQLiteDatabase) => listArticles(db, folder), [folder]);
   return (
-    <Page title={t.library} count={summary[folder]}>
+    <Page
+      action={<Action primary label={t.add} onPress={add} />}
+      title={t.library}
+      count={summary[folder]}
+    >
       <View
         accessibilityRole="tablist"
         style={[styles.folders, { backgroundColor: colors.surface }]}
@@ -37,7 +52,86 @@ export default function LibraryScreen() {
           );
         })}
       </View>
-      <EmptyState title={t[`${folder}Title`]} body={t[`${folder}Text`]} />
+      <Rows
+        key={folder}
+        load={load}
+        empty={
+          <EmptyState
+            title={t[`${folder}Title`]}
+            body={t[`${folder}Text`].replace('{app}', app.name)}
+          />
+        }
+      >
+        {(article) => (
+          <Pressable
+            key={article.id}
+            accessibilityRole="button"
+            onPress={() => open(article.id)}
+            style={({ pressed }) => ({
+              borderRadius: 18,
+              padding: 18,
+              backgroundColor: colors.surface,
+              marginTop: 16,
+              gap: 10,
+              opacity: pressed ? 0.7 : 1,
+            })}
+          >
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Text
+                numberOfLines={1}
+                style={{ color: colors.accent, flex: 1, fontSize: 14, fontWeight: '600' }}
+              >
+                {!article.last_read_at ? '●  ' : ''}
+                {domain(article.canonical_url)}
+              </Text>
+              <Text style={{ color: colors.muted, fontSize: 14 }}>
+                {new Date(article.saved_at).toLocaleDateString()}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <View style={{ flex: 1, gap: 6 }}>
+                <Text
+                  numberOfLines={3}
+                  style={{ fontFamily: serif, fontSize: 23, color: colors.title }}
+                >
+                  {article.title}
+                </Text>
+                <Text
+                  numberOfLines={2}
+                  style={{ fontSize: 15, lineHeight: 21, color: colors.muted }}
+                >
+                  {article.excerpt.replace(/\s+/g, ' ').trim()}
+                </Text>
+              </View>
+              {article.thumbnail && (
+                <Image
+                  source={{ uri: localUri(article.thumbnail) }}
+                  style={{ width: 76, height: 86, borderRadius: 10 }}
+                />
+              )}
+            </View>
+            <Text numberOfLines={1} style={{ fontSize: 14, color: colors.muted }}>
+              {[timeLabel(article.minutes), article.author].filter(Boolean).join(' · ')}
+            </Text>
+            <View
+              style={{
+                backgroundColor: colors.stroke,
+                height: 3,
+                borderRadius: 2,
+                overflow: 'hidden',
+              }}
+            >
+              <View
+                style={{
+                  height: 3,
+                  backgroundColor: colors.accent,
+                  width: `${article.progress * 100}%`,
+                }}
+              />
+            </View>
+          </Pressable>
+        )}
+      </Rows>
     </Page>
   );
 }

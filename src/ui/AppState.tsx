@@ -27,6 +27,8 @@ type State = Session & {
   colors: typeof palettes.dark;
   setTheme: (theme: Theme) => Promise<void>;
   saving: boolean;
+  refresh: () => Promise<void>;
+  revision: number;
 };
 
 const AppContext = createContext<State | null>(null);
@@ -52,6 +54,7 @@ export function AppProvider({ children }: PropsWithChildren) {
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const [session, setSession] = useState<Session>();
+  const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const writing = useRef(false);
 
@@ -83,13 +86,24 @@ export function AppProvider({ children }: PropsWithChildren) {
     setSaving(true);
     try {
       await saveTheme(session.db, next);
-      setSession({ ...session, summary: { ...session.summary, theme: next } });
+      setSession(
+        (current) => current && { ...current, summary: { ...current.summary, theme: next } },
+      );
     } catch {
       Alert.alert(t.saveError, t.saveHelp);
     } finally {
       writing.current = false;
       setSaving(false);
     }
+  }
+
+  async function refresh() {
+    if (!session) return;
+    const updated = await readSummary(session.db);
+    setSession(
+      (current) => current && { ...current, summary: { ...updated, theme: current.summary.theme } },
+    );
+    setRevision((r) => r + 1);
   }
 
   if (!session) {
@@ -122,7 +136,9 @@ export function AppProvider({ children }: PropsWithChildren) {
     );
   }
   return (
-    <AppContext.Provider value={{ ...session, colors: palettes[theme], saving, setTheme }}>
+    <AppContext.Provider
+      value={{ ...session, colors: palettes[theme], saving, setTheme, revision, refresh }}
+    >
       {children}
     </AppContext.Provider>
   );

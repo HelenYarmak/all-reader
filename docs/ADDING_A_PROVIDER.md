@@ -1,6 +1,6 @@
 # Provider design for stage 3
 
-Stage 1 has no provider registry or network client. This note records the constraints for the upcoming integration.
+The Stage 2 adapter in `src/core/ai/demo.ts` returns a local placeholder. Real adapters must distinguish these demo entries from genuine translations. The database records `demo` as the target language for this purpose.
 
 Each adapter will implement validation and translation with an abort signal. Keep provider-specific URLs, model selection, credentials and response formats inside the adapter. The reader should receive a translation, a lemma and an optional short explanation.
 

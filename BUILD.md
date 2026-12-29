@@ -4,17 +4,17 @@ Use the repository root for every command below. Examples work in PowerShell. Us
 
 ## Get the source
 
-Install Git and Node.js 24 LTS (24.3 or later in the 24.x line) with npm 11. Replace the first argument with the HTTPS clone URL from **Code** in your fork.
+Install Git and Node.js 24 LTS (24.3 or later in the 24.x line) with npm 11. If you have a fork, substitute its clone URL below.
 
 ```powershell
-git clone "https://github.com/OWNER/REPOSITORY.git" all-reader
+git clone "https://github.com/HelenYarmak/all-reader.git" all-reader
 Set-Location all-reader
 npm ci
 npm run check
 npm run check:expo
 ```
 
-On macOS and Linux, use `cd all-reader` in place of `Set-Location all-reader`. The checks cover strict TypeScript, ESLint, Jest, formatting and Expo version compatibility. Tests use Node's built-in SQLite. Use `npm start` for Metro development.
+On macOS and Linux, use `cd all-reader` in place of `Set-Location all-reader`. The checks cover strict TypeScript, ESLint, Jest, formatting and Expo version compatibility. Tests use Node's built-in SQLite and jsdom. Install, type-check, test and Expo commands run `scripts/web.cjs` to package the WebView scripts into the ignored `src/web-sources.json`. Restart Metro with `npm start` after changing those scripts. Testing incoming shares requires a native build with the installed intent filters or extension.
 
 ## Local Android APK
 

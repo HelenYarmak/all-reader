@@ -1,5 +1,6 @@
-import { Alert } from 'react-native';
-import { fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { getSharedPayloads, clearSharedPayloads } from 'expo-sharing';
+import { Alert, Linking } from 'react-native';
+import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import { openDatabaseAsync } from 'expo-sqlite';
 import Root from '../app/_layout';
 import Library from '../app/index';
@@ -8,6 +9,23 @@ import Settings from '../app/settings';
 import { messagesFor, t } from '@/i18n';
 import { openTestDb } from './database';
 
+jest.mock('react-native-webview', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  return {
+    WebView: function MockView({ ref, ...props }: { ref: React.Ref<unknown> }) {
+      React.useImperativeHandle(ref, () => ({ injectJavaScript: jest.fn() }));
+      return React.createElement('WebView', props);
+    },
+  };
+});
+jest.mock('expo/fetch', () => ({ fetch: jest.fn() }));
+jest.mock('expo-sharing', () => ({
+  getSharedPayloads: jest.fn(() => []),
+  clearSharedPayloads: jest.fn(),
+}));
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => process.getBuiltinModule('node:crypto').randomUUID(),
+}));
 jest.mock('expo-sqlite', () => ({ openDatabaseAsync: jest.fn() }));
 const routes = { _layout: Root, index: Library, vocabulary: Vocabulary, settings: Settings };
 const open = jest.mocked(openDatabaseAsync);
@@ -20,9 +38,9 @@ test('the library opens offline, switches folders and navigates to both other ta
   const router = await renderRouter(routes);
   expect(await screen.findByText(t.inboxTitle)).toBeTruthy();
   await fireEvent.press(screen.getByText(t.later));
-  expect(screen.getByText(t.laterTitle)).toBeTruthy();
+  expect(await screen.findByText(t.laterTitle)).toBeTruthy();
   await fireEvent.press(screen.getByText(t.archive));
-  expect(screen.getByText(t.archiveTitle)).toBeTruthy();
+  expect(await screen.findByText(t.archiveTitle)).toBeTruthy();
   await fireEvent.press(screen.getByText(t.vocabulary));
   expect(await screen.findByText(t.wordsTitle)).toBeTruthy();
   expect(router.getPathname()).toBe('/vocabulary');
@@ -65,5 +83,89 @@ test('a failed preference write keeps the previous theme and can be retried', as
     expect(screen.getByRole('radio', { name: t.light, checked: true })).toBeTruthy();
   } finally {
     alert.mockRestore();
+  }
+});
+
+test('a browser share enters the importer, waits at a prompt and opens the saved reader', async () => {
+  const url = 'https://stories.example.org/news';
+  jest
+    .mocked(getSharedPayloads)
+    .mockReturnValueOnce([{ value: 'My story\n' + url + '?utm_campaign=ad', shareType: 'text' }]);
+  await renderRouter(routes);
+  const site = await screen.findByTestId('site', { includeHiddenElements: true });
+  expect(site.props.source.uri).toBe(url);
+  expect(clearSharedPayloads).toHaveBeenCalled();
+  const send = (testID: string, payload: object) =>
+    fireEvent(screen.getByTestId(testID, { includeHiddenElements: true }), 'message', {
+      nativeEvent: { url: 'https://stories.example.org', data: JSON.stringify(payload) },
+    });
+  await send('site', { kind: 'blocked' });
+  expect(await screen.findByText(t.pageHelp)).toBeTruthy();
+  await fireEvent.press(screen.getByText(t.save));
+  await send('site', { kind: 'snapshot', html: '<article>Saved</article>', url });
+  expect(await screen.findByTestId('parser', { includeHiddenElements: true })).toBeTruthy();
+  await send('parser', {
+    kind: 'article',
+    html: '<p>Some words.</p>',
+    plainText: 'Some words.',
+    title: 'My test story',
+    author: null,
+    published: null,
+    language: 'en',
+    images: [],
+  });
+  expect(await screen.findByTestId('reader')).toBeTruthy();
+  await send('reader', { kind: 'ready', length: 11 });
+  await send('reader', {
+    kind: 'tap',
+    start: 5,
+    surface: 'words',
+    sentence: 'Some words.',
+    link: null,
+  });
+  expect(await screen.findByText(t.demoExplanation)).toBeTruthy();
+  await fireEvent.press(screen.getByText(t.close));
+  expect(await screen.findByText('My test story')).toBeTruthy();
+  await fireEvent.press(screen.getByText(t.add));
+  await fireEvent.changeText(screen.getByLabelText(t.address), url);
+  await fireEvent.press(screen.getByText(t.saveRead));
+  expect(await screen.findByTestId('reader')).toBeTruthy();
+  expect(screen.queryByTestId('site', { includeHiddenElements: true })).toBeNull();
+  await fireEvent.press(screen.getByText(t.close));
+  await fireEvent.press(screen.getByText(t.vocabulary));
+  expect(await screen.findByText('words')).toBeTruthy();
+});
+test('manual text import still works if no sharing entitlement is available', async () => {
+  jest.mocked(getSharedPayloads).mockImplementationOnce(() => {
+    throw new Error('unavailable');
+  });
+  await renderRouter(routes);
+  await fireEvent.press(await screen.findByText(t.add));
+  await fireEvent.changeText(screen.getByLabelText(t.address), 'http://localhost:9000/');
+  await fireEvent.press(screen.getByText(t.saveRead));
+  expect(await screen.findByText(t.invalid)).toBeTruthy();
+  await fireEvent.press(screen.getByText(t.text));
+  await fireEvent.changeText(screen.getByLabelText(t.textField), 'Offline words');
+  await fireEvent.press(screen.getByText(t.saveRead));
+  expect(await screen.findByTestId('reader')).toBeTruthy();
+  await fireEvent.press(screen.getByText(t.close));
+  expect((await screen.findAllByText('Offline words')).length).toBeGreaterThan(0);
+});
+
+test('a second share can enter an already open app', async () => {
+  const events = jest.spyOn(Linking, 'addEventListener');
+  try {
+    await renderRouter(routes);
+    await screen.findByText(t.inboxTitle);
+    const event = events.mock.calls.filter(([name]) => name === 'url').at(-1)?.[1];
+    expect(event).toBeDefined();
+    const link = 'https://stories.example.org/warm';
+    jest.mocked(getSharedPayloads).mockReturnValueOnce([{ value: link, shareType: 'url' }]);
+    await act(async () => event!({ url: 'allreader://expo-sharing' }));
+    expect(
+      (await screen.findByTestId('site', { includeHiddenElements: true })).props.source.uri,
+    ).toBe(link);
+  } finally {
+    events.mockRestore();
   }
 });

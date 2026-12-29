@@ -1,3 +1,4 @@
+import { WorkspaceProvider } from '@/features/Workspace';
 import { Tabs } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Image } from 'react-native';
@@ -59,7 +60,9 @@ function Navigation() {
 export default function RootLayout() {
   return (
     <AppProvider>
-      <Navigation />
+      <WorkspaceProvider>
+        <Navigation />
+      </WorkspaceProvider>
     </AppProvider>
   );
 }

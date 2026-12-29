@@ -50,6 +50,21 @@ const migrations = [
   );
   CREATE INDEX occurrences_by_word ON occurrences(word_id, created_at DESC);
   `,
+  `
+  ALTER TABLE articles ADD COLUMN last_read_at INTEGER;
+  ALTER TABLE articles ADD COLUMN minutes INTEGER NOT NULL DEFAULT 1;
+  ALTER TABLE preferences ADD COLUMN font_size INTEGER NOT NULL DEFAULT 21;
+  ALTER TABLE preferences ADD COLUMN line_spacing REAL NOT NULL DEFAULT 1.65;
+  ALTER TABLE preferences ADD COLUMN font_family TEXT NOT NULL DEFAULT 'serif';
+  CREATE TABLE images (
+    article_id TEXT NOT NULL REFERENCES articles(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    source_url TEXT NOT NULL,
+    filename TEXT,
+    PRIMARY KEY (article_id, position)
+  );
+  CREATE INDEX occurrences_by_article ON occurrences(article_id, start_offset);
+  `,
 ] as const;
 
 export const schemaVersion = migrations.length;

@@ -9,8 +9,11 @@ export function openTestDb(path = ':memory:') {
     async execAsync(source: string) {
       sql.exec(source);
     },
-    async getFirstAsync<T>(source: string) {
-      return (sql.prepare(source).get() as T | undefined) ?? null;
+    async getAllAsync<T>(source: string, ...args: SQLInputValue[]) {
+      return sql.prepare(source).all(...args) as T[];
+    },
+    async getFirstAsync<T>(source: string, ...args: SQLInputValue[]) {
+      return (sql.prepare(source).get(...args) as T | undefined) ?? null;
     },
     async runAsync(source: string, ...args: SQLInputValue[]) {
       const { changes, lastInsertRowid } = sql.prepare(source).run(...args);

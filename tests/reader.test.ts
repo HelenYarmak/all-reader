@@ -1,0 +1,190 @@
+import { openTestDb } from './database';
+import { migrate } from '@/core/db/migrations';
+import {
+  listArticles,
+  readArticle,
+  savePosition,
+  saveArticle,
+  listWords,
+  setTypography,
+  findByLink,
+  defaultTypography,
+} from '@/core/db/articles';
+import { readSummary } from '@/core/db/queries';
+import { pastedArticle, extractedMessage, snapshotMessage } from '@/core/extractor/content';
+import { readerMessage } from '@/core/reader';
+import { demoProvider, translateTap } from '@/core/ai/demo';
+import { articleUrl, sharedArticle } from '@/core/extractor/links';
+import { redirectSystemPath } from '../app/+native-intent';
+import { relocate } from '@/core/anchors';
+import { t } from '@/i18n';
+jest.mock('expo-crypto', () => ({
+  randomUUID: () => process.getBuiltinModule('node:crypto').randomUUID(),
+}));
+
+test.each([
+  'http://localhost:5000',
+  'http://foo.localhost./news',
+  'https://server',
+  'file:///system',
+  'javascript:alert(1)',
+  'https://u:pass@example.org',
+  'http://127.1/',
+  'http://0177.0.0.1',
+  'http://2130706433',
+  'http://0x7f000001',
+  'http://10.1.1.1',
+  'http://192.168.1.1',
+  'http://172.31.2.3',
+  'https://169.254.169.254/',
+  'http://100.64.1.0',
+  'http://192.168.1.1.nip.io',
+  'http://[::1]/',
+  'http://[::ffff:7f00:1]/',
+  'http://[fc00::1]/',
+  'https://bad\\example.org',
+])('rejects unsafe article addresses %s', (raw) => expect(articleUrl(raw)).toBeNull());
+
+const url = 'https://stories.example.org/news?article=2';
+test('URL and caption shares are normalized, plain text is editable and files are ignored', () => {
+  for (const shareType of ['url', 'text']) {
+    const share = sharedArticle([
+      { shareType, value: 'Headline\n' + url + '&utm_medium=share&gclid=2#link' },
+    ])!;
+    expect(share).toMatchObject({ mode: 'link', auto: true });
+    expect(articleUrl(share.value)).toBe(url);
+  }
+  expect(sharedArticle([{ shareType: 'text', value: 'Just words' }])).toEqual({
+    mode: 'text',
+    auto: false,
+    value: 'Just words',
+  });
+  expect(sharedArticle([{ shareType: 'file', value: 'file://doc' }])).toBeNull();
+  expect(redirectSystemPath({ initial: false, path: 'allreader://expo-sharing' })).toBe('/');
+  expect(redirectSystemPath({ initial: true, path: '/settings' })).toBe('/settings');
+});
+test('pasted text is never interpreted as markup', () => {
+  const text = '<img src=x onerror=attack()>&\nNext';
+  const body = pastedArticle(text, 'My title')!;
+  expect(body.html).not.toContain('<img');
+  expect(body.plainText).toBe(text);
+  expect(body.title).toBe('My title');
+  expect(pastedArticle('  ', '')).toBeNull();
+  expect(pastedArticle('A'.repeat(600001), '')).toBeNull();
+});
+test('only valid payloads are accepted by each isolated bridge', () => {
+  const body = pastedArticle('A brief sentence', '')!;
+  expect(snapshotMessage(JSON.stringify({ kind: 'article', ...body }))).toBeNull();
+  expect(snapshotMessage(JSON.stringify({ kind: 'snapshot', html: 'hi', url: 3 }))).toBeNull();
+  expect(extractedMessage('{bad')).toBeNull();
+  expect(extractedMessage(JSON.stringify({ kind: 'article', ...body, images: [{}] }))).toBeNull();
+  expect(
+    extractedMessage(JSON.stringify({ kind: 'article', ...body, images: Array(25).fill('x') })),
+  ).toBeNull();
+  expect(extractedMessage(JSON.stringify({ kind: 'article', ...body }))).toEqual(body);
+});
+test('ambiguous and missing passages are not automatically placed', () => {
+  const anchor = { surface: 'home', start_offset: null, before_text: 'near ', after_text: ' now' };
+  expect(relocate('near home now near home now', anchor)).toBeNull();
+  expect(relocate('never home again', anchor)).toBeNull();
+  expect(relocate('They are near home now', anchor)).toBe(14);
+});
+
+describe('reading and vocabulary in SQLite', () => {
+  let fixture: ReturnType<typeof openTestDb>;
+  const body = pastedArticle('A red leaf. Another red leaf landed on the grass.', 'Fall')!;
+  const tap = {
+    surface: 'red',
+    sentence: 'Another red leaf landed on the grass.',
+    start: body.plainText.lastIndexOf('red'),
+  };
+  beforeEach(async () => {
+    fixture = openTestDb();
+    const { db } = fixture;
+    await migrate(db);
+    await saveArticle(db, 'a', url, body, []);
+  });
+  afterEach(() => fixture.sql.close());
+  test('article, preference, image and progress records survive re-reading', async () => {
+    const { db } = fixture;
+    expect(await findByLink(db, url)).toEqual({ id: 'a' });
+    await expect(saveArticle(db, 'duplicate', url, body, [])).rejects.toThrow();
+    await savePosition(db, 'a', 310, 0.48);
+    await setTypography(db, { ...defaultTypography, font_size: 25 });
+    expect((await listArticles(db, 'inbox'))[0]).toMatchObject({
+      title: 'Fall',
+      reading_offset: 310,
+      progress: 0.48,
+    });
+    const saved = await readArticle(db, 'a');
+    expect(saved.typography.font_size).toBe(25);
+    expect(saved.article.plain_text).toBe(body.plainText);
+    const image = { position: 1, source_url: 'https://example.org/a.png', filename: null };
+    await expect(saveArticle(db, 'rollback', null, body, [image, image])).rejects.toThrow();
+    expect(await listArticles(db, 'inbox')).toHaveLength(1);
+  });
+  test('invalid offsets, bridge types, forged words and navigation URLs cannot trigger a lookup or navigation', async () => {
+    const { article } = await readArticle(fixture.db, 'a');
+    const message = (obj: unknown) => readerMessage(JSON.stringify(obj), article);
+    expect(message({ ...tap, kind: 'tap', link: 'file:///test' })).toMatchObject({ link: null });
+    expect(message({ ...tap, kind: 'tap', link: null, start: 0 })).toBeNull();
+    expect(message({ ...tap, kind: 'tap', link: null, surface: 'fake' })).toBeNull();
+    expect(message({ kind: 'position', offset: 10, progress: 2 })).toBeNull();
+    expect(message({ kind: 'position', offset: 10, progress: 0.2 })).toBeTruthy();
+  });
+  test('one provider call for simultaneous and repeated taps, one word for two occurrences', async () => {
+    const { db } = fixture;
+    const { article } = await readArticle(db, 'a');
+    const provider = { ...demoProvider, translate: jest.fn(demoProvider.translate) };
+    const lookup = () => translateTap(db, article, tap, false, provider);
+    await Promise.all([lookup(), lookup()]);
+    expect((await lookup()).translation).toBe(t.demoTranslation);
+    expect(provider.translate).toHaveBeenCalledTimes(1);
+    expect((await readArticle(db, 'a')).marks.map((m) => m.start_offset)).toEqual([tap.start]);
+    await translateTap(
+      db,
+      article,
+      { surface: 'red', sentence: 'A red leaf.', start: 2 },
+      false,
+      provider,
+    );
+    expect(await listWords(db)).toHaveLength(1);
+    expect((await readArticle(db, 'a')).marks).toHaveLength(2);
+    expect((await readSummary(db)).vocabulary).toBe(1);
+  });
+  test('failures leave a saved occurrence until explicit retry', async () => {
+    const { db } = fixture;
+    const { article } = await readArticle(db, 'a');
+    const provider = {
+      ...demoProvider,
+      translate: jest.fn(demoProvider.translate).mockRejectedValueOnce(new Error('offline')),
+    };
+    await expect(translateTap(db, article, tap, false, provider)).rejects.toThrow('offline');
+    expect((await translateTap(db, article, tap, false, provider)).translation).toBeNull();
+    expect(provider.translate).toHaveBeenCalledTimes(1);
+    expect((await listWords(db))[0]?.surface).toBe('red');
+    await translateTap(db, article, tap, true, provider);
+    expect((await listWords(db))[0]?.translation).toBe(t.demoTranslation);
+  });
+  test('re-download relocates or detaches an underline, deletion keeps the saved sentence', async () => {
+    const { db } = fixture;
+    await translateTap(db, (await readArticle(db, 'a')).article, tap);
+    await saveArticle(db, 'a', url, pastedArticle('Intro. ' + body.plainText, '')!, [], true);
+    expect((await readArticle(db, 'a')).marks[0]?.start_offset).toBe(tap.start + 7);
+    await saveArticle(
+      db,
+      'a',
+      url,
+      pastedArticle('New article with no matching text.', '')!,
+      [],
+      true,
+    );
+    expect((await readArticle(db, 'a')).marks).toEqual([]);
+    await db.runAsync('DELETE FROM articles WHERE id=?', 'a');
+    expect((await listWords(db))[0]).toMatchObject({
+      article_id: null,
+      sentence: tap.sentence,
+      start_offset: null,
+    });
+  });
+});

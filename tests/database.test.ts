@@ -97,6 +97,6 @@ test('the initial settings table only accepts a theme and has no generic secret 
       .prepare("PRAGMA table_info('preferences')")
       .all()
       .map((row) => row.name),
-  ).toEqual(['id', 'theme']);
+  ).toEqual(['id', 'theme', 'font_size', 'line_spacing', 'font_family']);
   expect(() => sql.exec("UPDATE preferences SET theme='unknown'")).toThrow();
 });

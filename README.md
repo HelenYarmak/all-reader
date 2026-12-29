@@ -1,8 +1,18 @@
 # All Reader
 
-A private reading app for Android and iPhone. The goal is to save an article for offline use and tap a word once to translate it, underline that occurrence and keep its sentence in your vocabulary.
+A private reading app for Android and iPhone. Save an article, reopen it offline and tap a word to underline that occurrence and keep its sentence in Vocabulary. No account is required.
 
-**Stage 1 preview.** This build opens a local library, lets you switch between Inbox, Later and Archive, and includes Vocabulary and Settings. Dark mode is the default. Your chosen theme survives a restart. Article saving, reading, word lookup, API settings and backups are still to come. There is no sample content, signup or network service to configure.
+**Stage 2 preview, version 0.2.0.** The word card uses a local demo provider. It shows a placeholder translation and the lowercase form of the word. Real translation, phrase selection and API settings come in Stage 3. Folder management, vocabulary search and data export are still ahead.
+
+## Save your first article
+
+1. Open a public article in your browser. Tap **Share**, expand the list of apps if necessary and choose **All Reader**. The app starts importing the link and opens the saved copy. Sharing the same cleaned URL reopens the existing article.
+2. You can also tap **+ Add article** in Library. Paste a URL under **Link**, or choose **Text** to save copied paragraphs without going online. Tap **Save and read**.
+3. If an article needs consent or a sign-in, finish that step on the displayed page and tap **Save**. Use **Paste text** when extraction fails. Some sites restrict embedded browsers. The app cannot unlock restricted articles.
+4. Tap a word to underline it and save the sentence. Tap **Open link** on a linked word to leave the reader. Choose **Aa** for text and theme controls. The **•••** menu lets you open the original, download it again or delete your copy. Deletion keeps your words.
+5. Close the reader, turn on airplane mode and reopen the article from Inbox. Text and successfully saved images are local. Failed or oversized images may be absent. Use **Download again** when online to retry.
+
+[Receiving shares with Expo](https://docs.expo.dev/versions/v58.0.0/sdk/sharing/) is experimental. The iPhone share extension depends on app groups, which a self-signing tool may remove. If it is missing, copy the URL into **+ Add article**. On Android, install the new APK for the share target to appear. The first preview lacked this feature.
 
 ## Screenshots
 
@@ -11,6 +21,8 @@ A private reading app for Android and iPhone. The goal is to save an article for
 | _Device capture pending_ | _Device capture pending_ | _Device capture pending_ |
 
 ## Android
+
+For an owner-only draft preview, sign in to GitHub and download `all-reader-local.apk` and the matching checksum file from the draft. Install over a previous preview only when the signing certificate matches. For published builds, follow these steps.
 
 1. Open **Releases** on the project's GitHub page and download `all-reader.apk` and `SHA256SUMS.txt` from the same tag. If there is no release yet, use [the build guide](BUILD.md).
 2. Compare the SHA-256 digest with the line for the APK. In PowerShell, use `Get-FileHash ./all-reader.apk -Algorithm SHA256`.
