@@ -296,6 +296,53 @@ test('elastic scrolling at either end cannot reverse the toolbar or save an out-
   expect(events('position').at(-1)).toEqual({ kind: 'position', offset: 0, progress: 0 });
 });
 
+test('scrollend, pagehide and hiding the app flush the latest pending position only once', () => {
+  const { w, scroll, events } = scrollReader();
+  const positions = () => events('position');
+  function visibility(state) {
+    Object.defineProperty(w.document, 'visibilityState', { configurable: true, value: state });
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+  }
+  w.dispatchEvent(new w.Event('pagehide'));
+  expect(positions()).toEqual([]);
+  scroll(120, 200);
+  visibility('visible');
+  expect(positions()).toEqual([]);
+  w.document.dispatchEvent(new w.Event('scrollend', { bubbles: true }));
+  expect(positions()).toEqual([{ kind: 'position', offset: 200, progress: 0.2 }]);
+  scroll(200);
+  w.dispatchEvent(new w.Event('scrollend'));
+  visibility('hidden');
+  w.dispatchEvent(new w.Event('pagehide'));
+  jest.advanceTimersByTime(250);
+  expect(positions()).toHaveLength(1);
+  visibility('visible');
+  scroll(275, 400);
+  w.innerHeight = 0;
+  visibility('hidden');
+  expect(positions().at(-1)).toEqual({ kind: 'position', offset: 400, progress: 0.4 });
+  w.innerHeight = 640;
+  visibility('visible');
+  scroll(450);
+  w.dispatchEvent(new w.Event('pagehide'));
+  expect(positions().at(-1)).toEqual({ kind: 'position', offset: 450, progress: 0.45 });
+  jest.advanceTimersByTime(250);
+  expect(positions()).toHaveLength(3);
+});
+
+test('fractional WebView scrolling counts the last pixel as complete without finishing early', () => {
+  const { w, scroll, events } = scrollReader();
+  scroll(998.75);
+  jest.advanceTimersByTime(200);
+  expect(events('position')).toEqual([{ kind: 'position', offset: 999, progress: 0.99875 }]);
+  scroll(999.25);
+  w.dispatchEvent(new w.Event('scrollend'));
+  expect(events('position').at(-1)).toEqual({ kind: 'position', offset: 1000, progress: 1 });
+  scroll(1000, 1040, 999.5);
+  jest.advanceTimersByTime(200);
+  expect(events('position')).toHaveLength(2);
+});
+
 test('a restored position and late image load do not simulate a scroll gesture', () => {
   const doc = readerDocument(
     {

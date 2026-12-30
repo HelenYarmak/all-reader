@@ -1,12 +1,12 @@
 # Architecture
 
-The Stage 3 reader is an Expo SDK 58 React Native app for iOS and Android. The [SDK reference](https://docs.expo.dev/versions/latest/) specifies the React Native and React versions. The lockfile fixes the package graph. Native gesture, animation and worklet peers are pinned to Expo's versions because Router's transitive dependencies allow newer, incompatible native headers.
+The Stage 4 reader is an Expo SDK 58 React Native app for iOS and Android. The [SDK reference](https://docs.expo.dev/versions/latest/) specifies the React Native and React versions. The lockfile fixes the package graph. Native gesture, animation and worklet peers are pinned to Expo's versions because Router's transitive dependencies allow newer, incompatible native headers.
 
 ## Startup and navigation
 
 `app.json` holds the display name and native identifiers. Expo Router loads `app/_layout.tsx`. The app provider opens a private SQLite connection and finishes migrations before presenting Library, Vocabulary and Settings. A failed initialization closes the connection and exposes a retry without displaying raw exceptions. The root closes the connection on unmount.
 
-`src/ui` contains shared screens, theme colors and session state. The settings controls commit a changed theme before repainting the app. A failed write keeps the previous choice. `src/features` owns the three tab screens. The library folder is temporary UI state. A modal above all tabs handles importing and reading, so the app can accept another shared URL while open.
+`src/ui` contains shared screens, theme colors and session state. The settings controls commit a changed theme before repainting the app. A failed write keeps the previous choice. `src/features` owns the three tab screens. The selected tab and search terms are temporary UI state. Each article’s folder and reading position persist in SQLite. A modal above all tabs handles importing and reading, so the app can accept another shared URL while open.
 
 ## Import and reading
 
@@ -40,6 +40,14 @@ The native client can contact a local server chosen in Settings. On iOS, `app.js
 - Schema version 4 allows choosing a language before a provider is configured. The last successful translation stays on the occurrence. Other languages live in `occurrence_translations` and are removed with the occurrence. Older manual translations without a language inherit the configured language or the previous English default.
 
 The storage tests execute SQL with Node's SQLite engine, including a real file close and reopen. Device SQLite, native lifecycle and OS backups require device verification.
+
+## Library, vocabulary and backups
+
+- The library searches one folder at a time in SQLite. Continue reading selects the latest unfinished Inbox or Later article with a saved offset. The WebView reports positions after scrolling settles or when the page is hidden. Native toolbars overlay the page to keep its viewport stable.
+- Vocabulary groups occurrences by word, preserving pending selections separately. The search index in memory includes alternate translation languages and personal notes. Passage links use the article ID and anchored offset. Deleted articles and missing anchors leave readable passages.
+- `src/core/backup/schema.ts` defines the field allowlist for JSON format `all-reader`, version 1. The export reads a consistent snapshot. The picker rejects files over 64 MiB. Validation checks types, relationships and translation settings before preview and again before the transaction. The backup contains image placeholders. It excludes device paths, image bytes, cached responses and credentials.
+- The merge matches articles by canonical URL or pasted text, words by lemma and language, and placed selections by position and surface. It maps IDs before inserting references and attempts to relocate passages in the local text. Local edits take priority. Incoming preferences and profiles apply during the same transaction. Activating a custom server requires explicit confirmation.
+- Vocabulary CSV uses UTF-8 with a byte order mark, quoted fields and CRLF rows. Formula-like cells receive an apostrophe prefix. File picking and outbound sharing use Expo FileSystem and Sharing. The share cache is private to the app and separate from any folder selected by the user.
 
 ## Native builds
 

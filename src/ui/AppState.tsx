@@ -27,7 +27,7 @@ type State = Session & {
   colors: typeof palettes.dark;
   setTheme: (theme: Theme) => Promise<void>;
   saving: boolean;
-  refresh: () => Promise<void>;
+  refresh: (fromDisk?: boolean) => Promise<void>;
   revision: number;
 };
 
@@ -97,11 +97,15 @@ export function AppProvider({ children }: PropsWithChildren) {
     }
   }
 
-  async function refresh() {
+  async function refresh(fromDisk = false) {
     if (!session) return;
     const updated = await readSummary(session.db);
     setSession(
-      (current) => current && { ...current, summary: { ...updated, theme: current.summary.theme } },
+      (current) =>
+        current && {
+          ...current,
+          summary: fromDisk ? updated : { ...updated, theme: current.summary.theme },
+        },
     );
     setRevision((r) => r + 1);
   }

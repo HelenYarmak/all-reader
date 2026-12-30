@@ -9,6 +9,10 @@ const totalLimit = 12 * 1024 * 1024;
 function directory() {
   return new Directory(Paths.document, 'SQLite', 'media');
 }
+export function clearMedia() {
+  const dir = directory();
+  if (dir.exists) dir.delete();
+}
 function stored(name: string) {
   if (!/^[a-f0-9-]{36}\.(jpeg|png|gif|webp)$/i.test(name)) throw new Error('Invalid image');
   return new File(directory(), name);

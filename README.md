@@ -2,7 +2,7 @@
 
 All Reader saves articles on your Android phone or iPhone for offline reading. Touch and hold a word to underline it, translate it in context and keep the sentence in Vocabulary. No All Reader account is required.
 
-**Stage 3 preview, version 0.3.2.** [Set up translations](#set-up-translations) with OpenAI, Anthropic or a compatible server. Reading and previously saved translations work offline without a key. Upgrading keeps your old underlines and sentences and removes the demo answers. Hold an old mark to translate it.
+**Stage 4 preview, version 0.4.0.** Organize your reading list, find words and their original sentences, and [back up your library](#back-up-or-move-your-data). [Set up translations](#set-up-translations) for new lookups. You can read and use saved translations offline without a key.
 
 ## Save your first article
 
@@ -13,6 +13,21 @@ All Reader saves articles on your Android phone or iPhone for offline reading. T
 5. Close the reader, turn on airplane mode and reopen the article from Inbox. Text and successfully saved images are local. Failed or oversized images may be absent. Use **Download again** when online to retry.
 
 [Receiving shares with Expo](https://docs.expo.dev/versions/v58.0.0/sdk/sharing/) is experimental. The iPhone share extension depends on app groups, which a self-signing tool may remove. If it is missing, copy the URL into **+ Add article**. On Android, install the new APK for the share target to appear. The first preview lacked this feature.
+
+## Organize your reading
+
+- In **Library**, use the **•••** menu on a card to move an article between Inbox, Later and Archive. Web articles also offer the original page and **Download again**. Deleting a copy keeps its saved words and sentences.
+- A dot marks an unopened article. **Continue reading** returns to the last unfinished article with a saved position in Inbox or Later. Search looks through titles, authors, URLs and article text in the current folder.
+- In **Vocabulary**, search for a word, translation, sentence or note. Filter by source language and learning status. Open a word to change its status across all passages or see its saved translations. **Open in article** jumps to the passage when it still exists.
+
+## Back up or move your data
+
+1. Open **Settings → Your data → Export backup**. Choose **Save to folder** or **Share…**. Keep the JSON file private. It contains readable article text, URLs, notes, translations and settings. API keys, cached responses and image files are excluded.
+2. On the destination phone choose **Import backup**. Select the JSON file and review the counts before confirming. Imported settings take effect immediately. If the backup selected a custom server, check its address and use **Keep off** unless you trust it.
+3. Existing articles, reading positions, word statuses and corrections take priority when entries match. Restoring the same backup again avoids duplicate entries. Use **Download again** on web articles to retrieve images. You may need to enter your API key on a new phone.
+4. For a spreadsheet, choose **Export vocabulary**. The UTF-8 CSV includes the displayed translation and notes for each saved passage. Use JSON to restore your library and all translation languages.
+
+**Delete all data** asks for confirmation before removing local articles, images, vocabulary, translations, settings and keys. Copies you exported or shared remain with their recipients.
 
 ## Set up translations
 
@@ -64,7 +79,7 @@ If you use the app’s **Paste** button, the app tries to clear the system clipb
 
 ## Preview limitations
 
-AI translations can be wrong. Some models and custom servers lack the required structured output support. Translating an entire article in one request is blocked, even for short clippings. Folder management, vocabulary search and data export are unavailable in this preview.
+AI translations can be wrong. Some models and custom servers lack the required structured output support. Translating an entire article in one request is blocked, even for short clippings. JSON import is limited to 64 MiB per file. Large libraries require enough free memory to read the backup. Downloading again retrieves the current version of a page and may change its text.
 
 ## Development
 

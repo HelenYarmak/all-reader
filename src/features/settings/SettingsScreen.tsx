@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { activeSettings, type Settings } from '@/core/ai/settings';
 import { useWorkspace } from '@/features/Workspace';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { DataSettings } from './DataSettings';
+import { Alert, Linking, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { expo as app } from '../../../app.json';
 import type { Theme } from '@/core/db/queries';
 import { t } from '@/i18n';
@@ -139,6 +140,7 @@ export default function SettingsScreen() {
         <ThemeOption value="dark" />
         <ThemeOption value="light" />
       </View>
+      <DataSettings />
       <Text accessibilityRole="header" style={[styles.heading, { color: colors.title }]}>
         {t.about}
       </Text>
@@ -155,6 +157,22 @@ export default function SettingsScreen() {
             <Text style={[styles.value, { color: colors.muted }]}>{value}</Text>
           </View>
         ))}
+        <Pressable
+          accessibilityRole="link"
+          accessibilityLabel={t.repository}
+          style={[
+            styles.detail,
+            { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.stroke },
+          ]}
+          onPress={() =>
+            void Linking.openURL('https://github.com/HelenYarmak/all-reader').catch(() =>
+              Alert.alert(t.linkError),
+            )
+          }
+        >
+          <Text style={[styles.label, { color: colors.accent }]}>{t.repository}</Text>
+          <Text style={{ color: colors.accent, fontSize: 19 }}>↗</Text>
+        </Pressable>
       </View>
     </Page>
   );

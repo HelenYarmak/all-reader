@@ -30,6 +30,10 @@ type Work<T> = WeakMap<SQLiteDatabase, Map<string, Promise<T>>>;
 const lookups: Work<Occurrence> = new WeakMap();
 const requests: Work<TranslationResult> = new WeakMap();
 
+export async function settleLookups(db: SQLiteDatabase) {
+  await Promise.allSettled(lookups.get(db)?.values() ?? []);
+}
+
 function once<T>(jobs: Work<T>, db: SQLiteDatabase, id: string, run: () => Promise<T>) {
   const tasks = jobs.get(db) ?? new Map<string, Promise<T>>();
   jobs.set(db, tasks);

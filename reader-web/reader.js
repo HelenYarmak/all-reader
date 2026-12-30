@@ -315,24 +315,37 @@ function startReader(data) {
   let controlsVisible = true;
   let turningPoint = 0;
   let lastReported = 0;
-  let timer;
+  let timer, pendingPosition, savedPosition;
   function position() {
     const limit = Math.max(0, page.scrollHeight - innerHeight);
     const y = Math.max(0, Math.min(scrollY, limit));
-    return { y, progress: limit ? y / limit : 0 };
+    // scrollHeight uses whole pixels, but a WebView can stop a fraction
+    // short of that value. Keep the unrounded y for tracking direction.
+    const end = y > 0 && limit - y < 1;
+    const offset = end ? limit : Math.round(y);
+    const progress = end ? 1 : limit ? y / limit : 0;
+    return { y, offset, progress };
   }
   function resetScrollTracking() {
     controlsVisible = true;
     turningPoint = lastReported = position().y;
   }
   function save() {
-    const { y, progress } = position();
-    post({ kind: 'position', offset: Math.round(y), progress });
+    if (!pendingPosition) return;
+    clearTimeout(timer);
+    const { offset, progress } = pendingPosition;
+    pendingPosition = null;
+    if (savedPosition?.offset === offset && savedPosition.progress === progress) return;
+    savedPosition = { offset, progress };
+    post({ kind: 'position', offset, progress });
   }
   function scrolled() {
+    // Capture before the WebView can be resized or hidden. The debounce
+    // also covers older systems which don't emit scrollend.
+    pendingPosition = position();
     clearTimeout(timer);
     timer = setTimeout(save, 180);
-    const { y, progress } = position();
+    const { y, progress } = pendingPosition;
     const previous = controlsVisible;
     if (controlsVisible) {
       turningPoint = Math.min(turningPoint, y);
@@ -537,6 +550,12 @@ function startReader(data) {
   requestAnimationFrame(() => {
     restore();
     window.addEventListener('scroll', scrolled, { passive: true });
+    document.addEventListener('scrollend', save);
+    window.addEventListener('scrollend', save);
+    window.addEventListener('pagehide', save);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') save();
+    });
     post({ kind: 'ready', length: text.length });
   });
 }

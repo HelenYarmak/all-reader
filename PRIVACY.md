@@ -1,4 +1,4 @@
-# Privacy in the Stage 3 preview
+# Privacy in the Stage 4 preview
 
 All Reader has no user account, backend, analytics, ads, push service or remote updates. It connects directly to article sites and to the translation provider you select. You can read saved articles and translations without a provider.
 
@@ -27,8 +27,15 @@ Use **Remove key** for each provider before uninstalling. iOS Keychain data can 
 
 ## Local storage
 
-The app stores article URLs, text, metadata, reading positions, vocabulary, sentences, notes, translations, a response cache and preferences in SQLite. Preferences include the translation language, model and server address. Keep credentials out of these fields. Saved images are in the same private directory tree. The database is not separately encrypted. Protect the device with its screen lock and OS security features. Deleting an article retains saved words and sentences. Removing an underline or article can leave a cached translation on the device. Uninstalling or clearing app storage can remove your library. This preview has no export feature.
+The app stores article URLs, text, metadata, reading positions, vocabulary, sentences, notes, translations, a response cache and preferences in SQLite. Preferences include the translation language, model and server address. Keep credentials out of these fields. Saved images are in the same private directory tree. The database is not separately encrypted. Protect the device with its screen lock and OS security features. Deleting an article retains saved words and sentences. Removing an underline or article can leave a cached translation on the device. Uninstalling or clearing app storage can remove your library.
 
 Android cloud backup is disabled. [Some manufacturers still support device-to-device transfer](https://developer.android.com/identity/data/autobackup). On iOS the native startup code requests [backup exclusion](https://developer.apple.com/documentation/foundation/urlresourcevalues/isexcludedfrombackup) for the SQLite directory. The operating system controls backup behavior.
+
+## Exports and deletion
+
+- Search, backup creation and merging run on the device. JSON contains articles, reading positions, vocabulary, saved passages, notes, translation history, appearance and provider settings. CSV contains vocabulary, passages, their displayed translations, notes and source links. These files are readable by anyone who receives them. Stored API keys, image files and the translation response cache are excluded.
+- **Save to folder** and **Share…** let you choose a destination. Its provider may store, upload or forward a copy. Sharing creates a temporary file in the app’s private cache. The app removes shared files older than a day the next time you share an export. The operating system can also clear the cache.
+- Import only trusted files. Confirm the address of an imported custom server before enabling it. An import leaves stored API keys on this device. A matching provider and address can reuse a saved key for future requests.
+- **Delete all data** clears the local library, images, vocabulary, translations, response cache, export cache, preferences and stored API keys. It leaves external copies and any data held by providers or keyboards in place. Revoke active keys with your provider if needed.
 
 Building from source downloads tools and dependencies. A development client connects to Metro. Those are separate from the installed preview's behavior.

@@ -7,29 +7,42 @@ import { serif } from './theme';
 
 type Props = PropsWithChildren<{ title: string; count?: number; action?: ReactNode }>;
 
-export function Page({ title, count, children, action }: Props) {
+export function PageHeader({ title, count, action }: Props) {
+  const { colors } = useReader();
+  return (
+    <>
+      <View style={styles.brand}>
+        <Image accessible={false} source={require('../../assets/mark.png')} style={styles.mark} />
+        <Text style={[styles.name, { color: colors.muted }]}>{app.name}</Text>
+      </View>
+      <View style={styles.row}>
+        <Text accessibilityRole="header" style={[styles.title, { color: colors.title }]}>
+          {title}
+        </Text>
+        {count !== undefined && (
+          <View style={[styles.badge, { backgroundColor: colors.selected }]}>
+            <Text style={[styles.count, { color: colors.accent }]}>{count.toLocaleString()}</Text>
+          </View>
+        )}
+        {action && <View style={{ marginLeft: 'auto' }}>{action}</View>}
+      </View>
+    </>
+  );
+}
+
+export function Page({ children, ...props }: Props) {
   const { colors } = useReader();
   return (
     <SafeAreaView
       style={[styles.root, { backgroundColor: colors.background }]}
       edges={['top', 'left', 'right']}
     >
-      <ScrollView contentContainerStyle={styles.content}>
-        <View style={styles.brand}>
-          <Image accessible={false} source={require('../../assets/mark.png')} style={styles.mark} />
-          <Text style={[styles.name, { color: colors.muted }]}>{app.name}</Text>
-        </View>
-        <View style={styles.row}>
-          <Text accessibilityRole="header" style={[styles.title, { color: colors.title }]}>
-            {title}
-          </Text>
-          {count !== undefined && (
-            <View style={[styles.badge, { backgroundColor: colors.selected }]}>
-              <Text style={[styles.count, { color: colors.accent }]}>{count.toLocaleString()}</Text>
-            </View>
-          )}
-          {action && <View style={{ marginLeft: 'auto' }}>{action}</View>}
-        </View>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        contentContainerStyle={styles.content}
+      >
+        <PageHeader {...props} />
         {children}
       </ScrollView>
     </SafeAreaView>

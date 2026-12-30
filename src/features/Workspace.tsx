@@ -15,6 +15,7 @@ const Workspace = createContext<{
   open: (id: string, jump?: number) => void;
   add: () => void;
   configure: () => void;
+  replace: (id: string, url: string) => void;
 } | null>(null);
 export function useWorkspace() {
   const context = useContext(Workspace);
@@ -45,7 +46,7 @@ export function WorkspaceProvider({ children }: PropsWithChildren) {
   const replace = (id: string, url: string) =>
     setScreen({ type: 'add', input: { mode: 'link', auto: true, value: url }, replaceId: id });
   return (
-    <Workspace.Provider value={{ add, open, configure }}>
+    <Workspace.Provider value={{ add, open, configure, replace }}>
       {children}
       {(screen || configuring) && (
         <Modal

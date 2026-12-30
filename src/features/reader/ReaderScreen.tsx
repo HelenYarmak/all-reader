@@ -13,6 +13,7 @@ import { setStringAsync } from 'expo-clipboard';
 import { WebView } from 'react-native-webview';
 import { translateTap } from '@/core/ai/translate';
 import { readArticle, savePosition, setTypography, type Typography } from '@/core/db/articles';
+import { deleteArticle } from '@/core/db/library';
 import { pictureData, removeImages } from '@/core/extractor/images';
 import { literal } from '@/core/extractor/offline';
 import { domain, readerDocument, readerMessage, type Saved, type Tap } from '@/core/reader';
@@ -160,18 +161,17 @@ function ArticleView({
       .finally(() => refresh().catch(() => undefined));
   }
   function confirmDelete() {
-    Alert.alert(t.delete, t.deleteHelp, [
+    Alert.alert(t.delete, article.title + '\n\n' + t.deleteHelp, [
       { text: t.cancel, style: 'cancel' },
       {
         text: t.delete,
         style: 'destructive',
         onPress: async () => {
           try {
-            await db.runAsync('DELETE FROM articles WHERE id=?', id);
-            removeImages(images);
+            removeImages(await deleteArticle(db, id));
             close();
           } catch {
-            Alert.alert(t.saveHelp);
+            Alert.alert(t.articleChangeFailed, t.saveHelp);
           }
         },
       },
